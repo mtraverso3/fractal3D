@@ -13,7 +13,7 @@ const PALETTES = {
 const CUSTOM = 'Custom';
 
 const DEFAULT_COLORS = {
-    density: 1.05, shift: 0, light: 50, rim: 0.6, shadows: 1.2, haze: 0.6, background: 1,
+    density: 1.05, shift: 0.93, light: 50, rim: 0.25, shadows: 1.2, haze: 0.6, background: 1,
 };
 const FIRST_SHAPE = 'Mandelbulb';
 // Radians per second through the powers and back
