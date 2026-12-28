@@ -71,19 +71,14 @@
             </div>
             <p id="readout"><span id="zoom"></span><span id="zoom-limit" hidden>Maximum zoom reached</span></p>
 
-            <details id="shape" name="section">
-                <summary>Shape</summary>
-                <div class="section">
-                    <div class="field">
-                        <label for="power">Power <output id="power-value"></output></label>
-                        <div class="row">
-                            <input id="power" type="range" step="0.05">
-                            <button id="morph" type="button" aria-pressed="false">Morph</button>
-                        </div>
-                    </div>
-                    <button id="auto-turn" type="button" aria-pressed="false">Auto turn</button>
-                </div>
-            </details>
+            <div class="field">
+                <label for="power"><span>Power <output id="power-value"></output></span></label>
+                <input id="power" type="range" step="0.05">
+            </div>
+            <div class="row even">
+                <button id="auto-turn" type="button" aria-pressed="false">Auto turn</button>
+                <button id="sweep" type="button" aria-pressed="false">Sweep power</button>
+            </div>
 
             <details id="colors" name="section">
                 <summary>Colors</summary>
