@@ -1,53 +1,14 @@
 import { DIRECTIONS, add, normalized, scaled } from './vector.js';
-import { CLOSEST, axes, awayFrom, hit, moved, wayOut } from './surface.js';
+import { axes, awayFrom, hit, moved, wayOut } from './surface.js';
 import { FOCAL_LENGTH } from './camera.js';
-
-// Eye, direction of view and up, on the Mandelbulb of power 8
-export const PLACES = {
-    Canyon: [
-        [0.208401981, 0.149189027, 0.990955065],
-        [0.058183, -0.98376, -0.16978],
-        [-0.33892, -0.17943, 0.92355],
-    ],
-    Domes: [
-        [-0.922378779, -0.281810926, 0.0884506714],
-        [0.32403, 0.94456, 0.053102],
-        [-0.90047, 0.32514, -0.28884],
-    ],
-    Tower: [
-        [0.168857392, -0.0119011776, -0.977103868],
-        [-0.14023, 0.98214, 0.12544],
-        [0.79511, 0.1872, -0.57685],
-    ],
-    Peak: [
-        [-0.795982078, -0.458967518, 0.38200167],
-        [0.039197, 0.99826, 0.044021],
-        [-0.66723, -0.0066465, 0.74483],
-    ],
-    Valley: [
-        [0.136333855, -0.952240926, -0.0487789918],
-        [-0.89671, 0.35152, -0.26898],
-        [-0.13361, -0.79431, -0.59264],
-    ],
-    Cliffs: [
-        [0.546639545, 0.80201789, 0.32269515],
-        [-0.78614, 0.039283, 0.6168],
-        [0.12649, 0.98708, 0.098348],
-    ],
-    'Long slope': [
-        [0.855306736, -0.437530085, -0.0259904803],
-        [-0.74727, -0.3983, 0.53192],
-        [0.61201, -0.72438, 0.31736],
-    ],
-};
 
 const SPOTS = 10;
 const VIEWS = 5;
 // The share of the sky in a good view
 const SKY = 0.2;
 
-export function placeNamed(name) {
-    const [eye, forward, up] = PLACES[name];
+/** The view of an object's `places` entry: its eye, direction of view and up. */
+export function placeFrom([eye, forward, up]) {
     return { eye, ...axes(forward, up) };
 }
 
@@ -106,7 +67,7 @@ export function findPlace(object) {
         const far = scaled(outwards, object.radius * 2);
         const t = hit(object, far, scaled(outwards, -1));
         if (t === null) continue;
-        const height = Math.max(object.radius * 10 ** (-0.8 - Math.random() * 2.4), CLOSEST * 3);
+        const height = Math.max(object.radius * 10 ** (-0.8 - Math.random() * 2.4), object.closest * 3);
         const eye = moved(object, far, scaled(outwards, height - t), height * 0.4);
         if (!wayOut(object, eye, object.radius * 1.5)) continue;
         const up = normalized(add(awayFrom(object, eye), outwards, 0.8));

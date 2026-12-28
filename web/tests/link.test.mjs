@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readEye, readLink, readRows, writeEye, writeLink } from '../static/link.js';
-import { createMandelbulb } from '../static/mandelbulb.js';
-import { PLACES, placeNamed } from '../static/places.js';
+import { OBJECTS } from '../static/objects.js';
+import { placeFrom } from '../static/places.js';
 import { angleBetween } from '../static/surface.js';
 import { length, subtract } from '../static/vector.js';
 
 const viewOf = (name, more = {}) => {
-    const object = createMandelbulb();
-    const place = placeNamed(name);
-    return { settings: object, place, distance: object.distance(place.eye), aspect: 1.6, colors: {}, ...more };
+    const [object] = OBJECTS;
+    const place = placeFrom(object.places[name]);
+    return { settings: { power: object.parameter, julia: object.julia }, place, distance: object.distance(place.eye), aspect: 1.6, colors: {}, ...more };
 };
 
 test('links lead back to the same view', () => {
-    for (const name of Object.keys(PLACES)) {
+    for (const name of Object.keys(OBJECTS[0].places)) {
         const view = viewOf(name);
         const { kind, settings, place } = readLink(writeLink(view));
         assert.equal(kind, 'mandelbulb');

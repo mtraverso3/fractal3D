@@ -1,6 +1,6 @@
 import { createCamera } from './camera.js';
 import { setupInput } from './input.js';
-import { createMandelbulb } from './mandelbulb.js';
+import { OBJECTS, uniformsOf } from './objects.js';
 import { setupPanel, viewCenter } from './panel.js';
 import { pictureSizes, takePicture, thumbnailOf } from './picture.js';
 import { Renderer } from './renderer.js';
@@ -30,8 +30,12 @@ async function loadShader(name) {
 }
 
 async function start() {
-    const object = createMandelbulb();
-    const camera = createCamera(object);
+    const [first] = OBJECTS;
+    const camera = createCamera(first);
+    const created = new Renderer(canvas);
+    const load = async ({ shader }) => {
+        if (!created.has(shader)) await created.load(shader, await loadShader(shader));
+    };
 
     let renderer = null;
     let frame = 0;
@@ -52,17 +56,25 @@ async function start() {
         requestFrame();
     };
 
-    const source = loadShader(object.shader);
-    const panel = setupPanel(object, camera, {
+    const panel = setupPanel(OBJECTS, camera, {
         changed,
+        load,
         thumbnail() {
             renderer?.showAgain();
             return thumbnailOf(canvas, viewCenter());
         },
         sizes: () => pictureSizes(canvas),
-        takePicture: async (options) => takePicture({
-            canvas, view: camera.view, settings: object.uniforms(panel.settings), source: await source, ...options,
-        }),
+        takePicture: async (options) => {
+            const { object, settings } = panel;
+            return takePicture({
+                canvas,
+                shader: object.shader,
+                view: camera.view,
+                settings: uniformsOf(object, settings),
+                source: await loadShader(object.shader),
+                ...options,
+            });
+        },
     });
     const { toggleAutoZoom, findPlace, reset, wandered } = panel;
     const input = setupInput(canvas, camera, {
@@ -86,27 +98,31 @@ async function start() {
             isChanged = false;
             wasMoving = isMoving;
             panel.follow(isMoving);
-            renderer.draw({ ...camera.view, center: viewCenter() }, object.uniforms(panel.settings), isMoving);
+            const { object, settings } = panel;
+            const view = { ...camera.view, center: viewCenter() };
+            renderer.draw(object.shader, view, uniformsOf(object, settings), isMoving);
         } else {
             renderer.refine();
         }
         if (isMoving || renderer.isRefining) requestFrame();
     }
 
-    const created = new Renderer(canvas, await source);
     canvas.addEventListener('webglcontextlost', (event) => {
         event.preventDefault();
         renderer = null;
     });
-    const compile = async () => {
-        await created.compile();
+    const begin = async () => {
+        await load(panel.object);
         renderer = created;
         changed();
     };
-    canvas.addEventListener('webglcontextrestored', () => compile().catch(fail));
+    canvas.addEventListener('webglcontextrestored', () => {
+        created.clear();
+        begin().catch(fail);
+    });
     addEventListener('resize', changed);
 
-    await compile();
+    await begin();
     document.getElementById('loading').hidden = true;
 }
 

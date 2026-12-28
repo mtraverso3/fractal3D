@@ -1,4 +1,4 @@
-// The build adds this to each shader of assets/shaders
+// The build adds this to the shader of each object
 
 // The first sample of the same view, with `clear_until` as alpha. A single pixel of 0 for none.
 @group(2) @binding(1)

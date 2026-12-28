@@ -11,9 +11,9 @@ OUT=dist
 rm -rf "$OUT"
 mkdir "$OUT"
 cp web/static/* "$OUT/"
-for shader in assets/shaders/*.wgsl; do
+for shader in assets/shaders/objects/*.wgsl; do
     name=$(basename "$shader" .wgsl)
-    cat "$shader" web/sample.wgsl > "$OUT/$name.wgsl"
+    cat assets/shaders/scene.wgsl "$shader" web/sample.wgsl > "$OUT/$name.wgsl"
     naga "$OUT/$name.wgsl" "$OUT/$name.frag" \
         --profile es300 --entry-point fragment_sample --shader-stage fragment
     rm "$OUT/$name.wgsl"

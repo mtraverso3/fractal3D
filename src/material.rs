@@ -1,5 +1,5 @@
 use bevy::{
-    asset::{load_internal_asset, uuid_handle},
+    asset::uuid_handle,
     prelude::*,
     reflect::TypePath,
     render::render_resource::{AsBindGroup, ShaderType},
@@ -14,12 +14,15 @@ pub struct MaterialPlugin;
 impl Plugin for MaterialPlugin {
     fn build(&self, app: &mut App) {
         // Built into the binary, so that it also runs outside of the repository
-        load_internal_asset!(
-            app,
-            SHADER,
-            "../assets/shaders/mandelbulb.wgsl",
-            Shader::from_wgsl
+        let source = concat!(
+            include_str!("../assets/shaders/scene.wgsl"),
+            include_str!("../assets/shaders/objects/mandelbulb.wgsl"),
         );
+        let shader = Shader::from_wgsl(source, "assets/shaders/objects/mandelbulb.wgsl");
+        app.world_mut()
+            .resource_mut::<Assets<Shader>>()
+            .insert(&SHADER, shader)
+            .expect("the handle has a fixed id");
         app.add_plugins(Material2dPlugin::<MandelbulbMaterial>::default());
     }
 }
@@ -69,12 +72,13 @@ pub const PALETTES: [(&str, Palette); 3] = [
 pub struct MandelbulbMaterial {
     #[uniform(0)]
     pub resolution: Vec2,
+    /// The shader's `parameter`
     #[uniform(0)]
     pub power: f32,
     #[uniform(0)]
     pub ray_steps: u32,
     #[uniform(0)]
-    pub mandel_iters: u32,
+    pub iterations: u32,
     #[uniform(0)]
     pub max_dist: f32,
     /// Hit threshold in pixels is `1 / detail`
@@ -126,7 +130,7 @@ impl MandelbulbMaterial {
             resolution,
             power: 8.0,
             ray_steps: 220,
-            mandel_iters: 40,
+            iterations: 40,
             max_dist: 20.0,
             detail: 1.0,
             step_factor: 1.0,
@@ -182,7 +186,7 @@ impl MandelbulbMaterial {
         let mut z = p;
         let mut dr = 1.0;
         let mut r = 0.0;
-        for _ in 0..self.mandel_iters {
+        for _ in 0..self.iterations {
             r = z.length();
             if r > BAILOUT {
                 break;

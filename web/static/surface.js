@@ -1,8 +1,5 @@
-// Finding the way near the surface of an `object`: anything with a `radius` and a `distance(point)`
+// Finding the way near the surface of an `object`, one of those in objects.js
 import { DIRECTIONS, add, clamp, cross, dot, length, normalized, scaled } from './vector.js';
-
-/** The closest the camera gets to the surface, limited by the shader's 32-bit numbers. */
-export const CLOSEST = 1e-4;
 
 const MAX_STEPS = 400;
 // As shares of the object's radius
@@ -50,7 +47,7 @@ export function moved(object, from, movement, room = 0) {
     let position = from;
     let direction = scaled(movement, 1 / left);
     let distance = object.distance(from);
-    const keep = Math.max(Math.min(room, distance * 0.98), CLOSEST);
+    const keep = Math.max(Math.min(room, distance * 0.98), object.closest);
 
     // The estimate can be a little too long, so a step that ends too close is halved
     const go = (towards, size) => {
@@ -100,11 +97,11 @@ export function lifted(object, from, room) {
 
 /** `point` if the camera may be there, or else a place above the surface over it. */
 export function outside(object, point, room) {
-    if (object.distance(point) >= CLOSEST * 0.7) return point;
+    if (object.distance(point) >= object.closest * 0.7) return point;
     const up = normalized(point);
     const far = object.radius * 2;
     const t = hit(object, scaled(up, far), scaled(up, -1)) ?? 0;
-    return scaled(up, far - t + Math.max(room, CLOSEST * 4));
+    return scaled(up, far - t + Math.max(room, object.closest * 4));
 }
 
 // The clear direction out of the object that is closest to straight up, or null

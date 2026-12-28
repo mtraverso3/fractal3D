@@ -1,14 +1,24 @@
+// What all objects share: the camera, light and colors, and following rays to the surface. The object
+// itself comes from one of the files in `objects`, which is appended to this one and provides
+//
+// - `map_full(p, max_dr)`, a `Sample` of the object at `p`, which is relative to the eye. Iterations
+//   may stop once their derivative passes `max_dr`, more only add detail smaller than 1/max_dr.
+// - `bounding_radius(margin)`, of a sphere around the origin that contains all of the surface.
+//   `margin` covers the hit threshold.
+//
+// Objects should be about 1.2 in radius, which the haze, light and colors are made for.
+
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(2) uv: vec2<f32>,
 };
 
 // Must match the field order of `MandelbulbMaterial` in src/material.rs
-struct MandelbulbMaterial {
+struct SceneMaterial {
     resolution: vec2<f32>,
-    power: f32,
+    parameter: f32,                 // what changes the object most, like the power of the Mandelbulb
     ray_steps: u32,
-    mandel_iters: u32,
+    iterations: u32,
     max_dist: f32,
     detail: f32,                    // hit threshold in pixels is 1/detail
     step_factor: f32,               // shortens steps for formulas that overestimate distance
@@ -31,21 +41,16 @@ struct MandelbulbMaterial {
 };
 
 @group(2) @binding(0)
-var<uniform> material: MandelbulbMaterial;
+var<uniform> material: SceneMaterial;
 
 // Set by `render_ray`: how far along the ray there is room for all rays of the same pixel
 var<private> clear_until: f32;
 
-// Every point further than this from the origin escapes on the first iteration of
-// `sd_mandelbulb`, so the fractal surface lies entirely inside this radius
-const BAILOUT: f32 = 2.0;
 const TAU: f32 = 6.28318;
 const FOCAL_LENGTH: f32 = 1.5;
 // Keeps the hit threshold above f32 precision right in front of the camera
 const MIN_THRESHOLD: f32 = 1e-6;
-// The estimate is about half of the real distance or less, see `Sample.reach`
-const REACH: f32 = 1.4;
-// Rays step this much further than that and go back when it was too far
+// Rays step this much further than what is known to be free, and go back when it was too far
 const OVERSTEP: f32 = 1.4;
 
 struct Sample {
@@ -59,39 +64,6 @@ struct Sample {
 // https://iquilezles.org/articles/palettes/
 fn palette(t: f32) -> vec3<f32> {
     return material.palette_a + material.palette_b * cos(TAU * (material.palette_c * t + material.palette_d));
-}
-
-// `dr` assumes that an iteration stretches space equally in all directions. It stretches it around
-// the z axis by `sin(power * theta) / sin(theta)` times as much, often far more near the poles, and
-// rays would jump through thin folds there. `stretch` is the product of the mean squares of that
-// over the three directions. The surface itself still follows `dr` alone.
-fn mean_stretch(around: f32) -> f32 {
-    return (2.0 + around * around) / 3.0;
-}
-
-fn reach(stretch: f32) -> f32 {
-    return REACH * clamp(pow(min(stretch, 1e30), -0.35), 0.01, 1.0);
-}
-
-fn complex_square(a: vec2<f32>) -> vec2<f32> {
-    return vec2<f32>(a.x * a.x - a.y * a.y, 2.0 * a.x * a.y);
-}
-
-fn complex_multiply(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
-    return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
-}
-
-// `a` to the power of `n`, up to 16
-fn complex_power(a: vec2<f32>, n: u32) -> vec2<f32> {
-    let a2 = complex_square(a);
-    let a4 = complex_square(a2);
-    let a8 = complex_square(a4);
-    if (n == 16u) { return complex_square(a8); }
-    var result = select(vec2<f32>(1.0, 0.0), a, (n & 1u) != 0u);
-    if ((n & 2u) != 0u) { result = complex_multiply(result, a2); }
-    if ((n & 4u) != 0u) { result = complex_multiply(result, a4); }
-    if ((n & 8u) != 0u) { result = complex_multiply(result, a8); }
-    return result;
 }
 
 // About how much of the surface is in view, which colors and haze follow
@@ -109,169 +81,15 @@ fn update_traps(traps: Traps, r: f32, dr: f32, max_dr: f32) -> Traps {
     return Traps(min(traps.trap, small), min(traps.fine, small + large));
 }
 
-// `sd_mandelbulb` for power 8, without any trigonometry. Multiplying an angle by 8 is the same
-// as squaring a complex number at that angle three times.
-fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
-    var z = p;
-    var dr = 1.0;
-    var r = 0.0;
-    var stretch = 1.0;
-    var traps = Traps(1e20, 1e20);
-
-    for (var i = 0u; i < material.mandel_iters; i++) {
-        r = length(z);
-        traps = update_traps(traps, r, dr, max_dr);
-        if (r > BAILOUT || dr > max_dr) { break; }
-
-        let r2 = r * r;
-        let r7 = r2 * r2 * r2 * r;
-        dr = 8.0 * r7 * dr + 1.0;
-
-        let rho = length(z.xy);
-        // on the axis phi is undefined, use 0 like atan2 does
-        let xy = select(vec2<f32>(1.0, 0.0), z.xy / rho, rho > 0.0);
-        let theta = complex_square(complex_square(complex_square(vec2<f32>(z.z, rho)))); // r^8 * (cos, sin)
-        let phi = complex_square(complex_square(complex_square(xy)));                    // (cos, sin)
-        stretch *= mean_stretch(theta.y / max(r7 * rho, 1e-30));
-        z = vec3<f32>(theta.y * phi, theta.x) + c;
-    }
-
-    return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
-}
-
-// `sd_mandelbulb` for the other whole powers up to 16, also without trigonometry
-fn sd_mandelbulb_whole(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
-    let power = material.power;
-    let n = u32(power);
-    var z = p;
-    var dr = 1.0;
-    var r = 0.0;
-    var stretch = 1.0;
-    var traps = Traps(1e20, 1e20);
-
-    for (var i = 0u; i < material.mandel_iters; i++) {
-        r = length(z);
-        traps = update_traps(traps, r, dr, max_dr);
-        if (r > BAILOUT || dr > max_dr) { break; }
-
-        let r_pow = pow(r, power - 1.0);
-        dr = r_pow * power * dr + 1.0;
-
-        let rho = length(z.xy);
-        let xy = select(vec2<f32>(1.0, 0.0), z.xy / rho, rho > 0.0);
-        let theta = complex_power(vec2<f32>(z.z, rho) / max(r, 1e-30), n); // (cos, sin)
-        let phi = complex_power(xy, n);                                    // (cos, sin)
-        stretch *= mean_stretch(theta.y * r / max(rho, 1e-30));
-        z = r_pow * r * vec3<f32>(theta.y * phi, theta.x) + c;
-    }
-
-    return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
-}
-
-// Estimated distance from p to the Mandelbulb. Stops once `dr` passes `max_dr`, further
-// iterations only add detail smaller than about 1/max_dr.
-fn sd_mandelbulb(p: vec3<f32>, max_dr: f32) -> Sample {
-    let power = material.power;
-    // julia mode adds a fixed constant instead of the sample point
-    let c = select(p, material.julia.xyz, material.julia.w > 0.5);
-
-    if (power == 8.0) { return sd_mandelbulb_8(p, c, max_dr); }
-    if (power == floor(power) && power <= 16.0) { return sd_mandelbulb_whole(p, c, max_dr); }
-
-    var z = p;
-    var dr = 1.0;
-    var r = 0.0;
-    var stretch = 1.0;
-    var traps = Traps(1e20, 1e20);
-
-    for (var i = 0u; i < material.mandel_iters; i++) {
-        r = length(z);
-        traps = update_traps(traps, r, dr, max_dr);
-        if (r > BAILOUT || dr > max_dr) { break; }
-
-        // convert to polar, then scale and rotate the angles. atan2 rather than acos(z / r),
-        // which loses all precision near the poles where z / r rounds to 1
-        let rho = length(z.xy);
-        let theta = atan2(rho, z.z) * power;
-        let phi = atan2(z.y, z.x) * power;
-
-        // r^(power-1) is shared by the derivative and the new radius, saving a pow per iteration
-        let r_pow = pow(r, power - 1.0);
-        dr = r_pow * power * dr + 1.0;
-        let zr = r_pow * r;
-
-        // convert back to cartesian and add the constant
-        let sin_theta = sin(theta);
-        stretch *= mean_stretch(sin_theta * r / max(rho, 1e-30));
-        z = zr * vec3<f32>(sin_theta * cos(phi), sin_theta * sin(phi), cos(theta)) + c;
-    }
-
-    // formula for distance estimation
-    return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
-}
-
-fn sphere_fold(z: vec3<f32>) -> vec3<f32> {
-    let min_r = 0.5;
-    let fixed_r = 1.0;
-    let r2 = dot(z, z);
-    if (r2 < min_r) {
-        return z * (fixed_r / min_r);
-    } else if (r2 < fixed_r) {
-        return z * (fixed_r / r2);
-    }
-    return z;
-}
-
-fn box_fold(z: vec3<f32>) -> vec3<f32> {
-    let folding_limit = 1.0;
-    return clamp(z, vec3<f32>(-folding_limit), vec3<f32>(folding_limit)) * 2.0 - z;
-}
-
-// Work in progress, swap it in via `map_full`, along with its own `bounding_radius`
-fn sd_mandelbox(p: vec3<f32>) -> vec2<f32> {
-    let scale = material.power;
-    let offset = select(p, material.julia.xyz, material.julia.w > 0.5);
-
-    var z = p;
-    var dr = 1.0;
-    var trap = 1e20;
-
-    for (var i = 0u; i < material.mandel_iters; i++) {
-        z = sphere_fold(box_fold(z));
-        z = z * scale + offset;
-        dr = dr * abs(scale) + 1.0;
-        trap = min(trap, length(z));
-    }
-
-    return vec2<f32>(length(z) / abs(dr), trap);
-}
-
 // Rotate vector p by the inverse/conjugate of quaternion q
 fn rotate_vector_inverse(p: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
     let u = -q.xyz;
     return p + 2.0 * cross(u, cross(u, p) + q.w * p);
 }
 
-// The active fractal at p, which is relative to the eye
-fn map_full(p: vec3<f32>, max_dr: f32) -> Sample {
-    return sd_mandelbulb(material.eye + p, max_dr);
-}
-
 // Distance only, lets the compiler drop the orbit trap bookkeeping
 fn map(p: vec3<f32>, max_dr: f32) -> f32 {
     return map_full(p, max_dr).dist;
-}
-
-// Radius around the origin that contains the whole surface, everything further out escapes. For
-// the Mandelbulb that is where r^(power-1) > 2, as adding the sample point can't shrink the orbit
-// from there on, and for julia shapes where the first iteration ends up outside of BAILOUT.
-// `margin` covers the hit threshold.
-fn bounding_radius(margin: f32) -> f32 {
-    // with very few iterations the estimate is still tiny well outside of it
-    if (material.power <= 2.0 || material.mandel_iters < 3u) { return BAILOUT; }
-    let mandelbulb = pow(2.0, 1.0 / (material.power - 1.0));
-    let julia = pow(BAILOUT + length(material.julia.xyz), 1.0 / material.power);
-    return min(select(mandelbulb, julia, material.julia.w > 0.5) + margin, BAILOUT);
 }
 
 // Surface normal using the tetrahedron technique: 4 SDF evaluations instead of the 6

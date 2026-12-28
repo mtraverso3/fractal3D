@@ -19,6 +19,7 @@
     <link rel="modulepreload" href="input.js">
     <link rel="modulepreload" href="link.js">
     <link rel="modulepreload" href="mandelbulb.js">
+    <link rel="modulepreload" href="objects.js">
     <link rel="modulepreload" href="pace.js">
     <link rel="modulepreload" href="panel.js">
     <link rel="modulepreload" href="picture.js">
@@ -35,7 +36,7 @@
 
     <aside id="panel">
         <header>
-            <h1>Mandelbulb</h1>
+            <h1 id="object-name">Mandelbulb</h1>
             <button id="toggle-help" type="button" aria-expanded="false" aria-controls="help" title="How to get around">?</button>
             <button id="toggle-panel" type="button" aria-expanded="true" aria-controls="panel-body" title="Hide controls">–</button>
             <button id="quick" type="button">Find a place</button>
@@ -75,8 +76,10 @@
             <p id="readout"><span id="zoom"></span><span id="zoom-limit" hidden>Maximum zoom reached</span></p>
 
             <div class="field">
-                <label for="power"><span>Power <output id="power-value"></output></span></label>
-                <input id="power" type="range" step="0.05">
+                <label for="parameter">
+                    <span><span id="parameter-name">Power</span> <output id="parameter-value"></output></span>
+                </label>
+                <input id="parameter" type="range" min="1" max="16" step="0.05">
             </div>
             <div class="row even">
                 <button id="auto-turn" type="button" aria-pressed="false">Auto turn</button>
