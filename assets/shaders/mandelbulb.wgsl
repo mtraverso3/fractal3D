@@ -77,6 +77,23 @@ fn complex_square(a: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(a.x * a.x - a.y * a.y, 2.0 * a.x * a.y);
 }
 
+fn complex_multiply(a: vec2<f32>, b: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+// `a` to the power of `n`, up to 16
+fn complex_power(a: vec2<f32>, n: u32) -> vec2<f32> {
+    let a2 = complex_square(a);
+    let a4 = complex_square(a2);
+    let a8 = complex_square(a4);
+    if (n == 16u) { return complex_square(a8); }
+    var result = select(vec2<f32>(1.0, 0.0), a, (n & 1u) != 0u);
+    if ((n & 2u) != 0u) { result = complex_multiply(result, a2); }
+    if ((n & 4u) != 0u) { result = complex_multiply(result, a4); }
+    if ((n & 8u) != 0u) { result = complex_multiply(result, a8); }
+    return result;
+}
+
 // About how much of the surface is in view, which colors and haze follow
 fn view_size() -> f32 {
     return clamp(2.5 * material.surface_distance, 1e-6, 1.5);
@@ -122,6 +139,35 @@ fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
     return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
 }
 
+// `sd_mandelbulb` for the other whole powers up to 16, also without trigonometry
+fn sd_mandelbulb_whole(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
+    let power = material.power;
+    let n = u32(power);
+    var z = p;
+    var dr = 1.0;
+    var r = 0.0;
+    var stretch = 1.0;
+    var traps = Traps(1e20, 1e20);
+
+    for (var i = 0u; i < material.mandel_iters; i++) {
+        r = length(z);
+        traps = update_traps(traps, r, dr, max_dr);
+        if (r > BAILOUT || dr > max_dr) { break; }
+
+        let r_pow = pow(r, power - 1.0);
+        dr = r_pow * power * dr + 1.0;
+
+        let rho = length(z.xy);
+        let xy = select(vec2<f32>(1.0, 0.0), z.xy / rho, rho > 0.0);
+        let theta = complex_power(vec2<f32>(z.z, rho) / max(r, 1e-30), n); // (cos, sin)
+        let phi = complex_power(xy, n);                                    // (cos, sin)
+        stretch *= mean_stretch(theta.y * r / max(rho, 1e-30));
+        z = r_pow * r * vec3<f32>(theta.y * phi, theta.x) + c;
+    }
+
+    return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
+}
+
 // Estimated distance from p to the Mandelbulb. Stops once `dr` passes `max_dr`, further
 // iterations only add detail smaller than about 1/max_dr.
 fn sd_mandelbulb(p: vec3<f32>, max_dr: f32) -> Sample {
@@ -130,6 +176,7 @@ fn sd_mandelbulb(p: vec3<f32>, max_dr: f32) -> Sample {
     let c = select(p, material.julia.xyz, material.julia.w > 0.5);
 
     if (power == 8.0) { return sd_mandelbulb_8(p, c, max_dr); }
+    if (power == floor(power) && power <= 16.0) { return sd_mandelbulb_whole(p, c, max_dr); }
 
     var z = p;
     var dr = 1.0;
