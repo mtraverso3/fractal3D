@@ -1,0 +1,180 @@
+// Finding the way near the surface of an `object`: anything with a `radius` and a `distance(point)`
+import { DIRECTIONS, add, clamp, cross, dot, length, normalized, scaled } from './vector.js';
+
+/** The closest the camera gets to the surface, limited by the shader's 32-bit numbers. */
+export const CLOSEST = 1e-4;
+
+const MAX_STEPS = 400;
+// As shares of the object's radius
+const OUTSIDE = 1.2;
+// A way counts as clear with this much room to its sides, for each unit of its length
+const CLEARANCE = 0.035;
+const MAX_HOPS = 12;
+
+/** How far a ray goes until it hits, or null. `sharpness` is the size of what still counts as a hit, per unit. */
+export function hit(object, from, direction, sharpness = 0.001) {
+    const { radius } = object;
+    const middle = -dot(from, direction);
+    const half = middle ** 2 - dot(from, from) + radius ** 2;
+    if (half < 0) return null;
+    const end = middle + Math.sqrt(half);
+    if (end < 0) return null;
+    let t = Math.max(0, middle - Math.sqrt(half));
+    for (let i = 0; i < MAX_STEPS; i++) {
+        const distance = object.distance(add(from, direction, t));
+        if (distance <= t * sharpness) return t;
+        t += distance;
+        if (t > end) return null;
+    }
+    return t;
+}
+
+/** The direction in which the distance to the surface grows most. */
+export function awayFrom(object, point) {
+    const h = object.distance(point) * 0.3;
+    const slope = [0, 1, 2].map((axis) => {
+        const offset = [0, 0, 0];
+        offset[axis] = h;
+        return object.distance(add(point, offset)) - object.distance(add(point, offset, -1));
+    });
+    return length(slope) > 0 ? normalized(slope) : normalized(point);
+}
+
+/**
+ * Where moving from `from` by `movement` ends. It stays `room` away from the surface, or as far as
+ * it is already, and slides along the surface instead of stopping.
+ */
+export function moved(object, from, movement, room = 0) {
+    let left = length(movement);
+    if (!(left > 0)) return from;
+    let position = from;
+    let direction = scaled(movement, 1 / left);
+    let distance = object.distance(from);
+    const keep = Math.max(Math.min(room, distance * 0.98), CLOSEST);
+
+    // The estimate can be a little too long, so a step that ends too close is halved
+    const go = (towards, size) => {
+        for (let step = size; step > size / 200; step /= 2) {
+            const next = add(position, towards, step);
+            const nextDistance = object.distance(next);
+            if (nextDistance >= keep * 0.7 || nextDistance > distance) {
+                position = next;
+                distance = nextDistance;
+                return step;
+            }
+        }
+        return 0;
+    };
+
+    for (let i = 0; i < 24 && left > 0; i++) {
+        const free = distance - keep;
+        const step = free > 0 ? go(direction, Math.min(free, left)) : 0;
+        left -= step;
+        if (step > 0 && distance > keep * 1.15) continue;
+        const away = awayFrom(object, position);
+        const into = dot(direction, away);
+        if (into < 0) {
+            const along = add(direction, away, -into);
+            const share = length(along);
+            left *= share;
+            if (share < 0.02) break;
+            direction = scaled(along, 1 / share);
+        }
+        if (go(away, keep * 0.2) === 0 && step === 0) break;
+    }
+    return position;
+}
+
+/** `from` moved away from the surface until it is `room` from it, or as far as that works. */
+export function lifted(object, from, room) {
+    let position = from;
+    for (let i = 0; i < 16; i++) {
+        const distance = object.distance(position);
+        if (distance >= room) break;
+        const next = add(position, awayFrom(object, position), Math.min(distance, room - distance));
+        if (object.distance(next) <= distance) break;
+        position = next;
+    }
+    return position;
+}
+
+/** `point` if the camera may be there, or else a place above the surface over it. */
+export function outside(object, point, room) {
+    if (object.distance(point) >= CLOSEST * 0.7) return point;
+    const up = normalized(point);
+    const far = object.radius * 2;
+    const t = hit(object, scaled(up, far), scaled(up, -1)) ?? 0;
+    return scaled(up, far - t + Math.max(room, CLOSEST * 4));
+}
+
+// The clear direction out of the object that is closest to straight up, or null
+function clearWay(object, from) {
+    const up = normalized(from);
+    let best = null;
+    let bestRise = -Infinity;
+    const room = object.distance(from);
+    for (const direction of [up, ...DIRECTIONS]) {
+        const rise = dot(direction, up);
+        if (rise <= bestRise) continue;
+        let t = room * 0.5;
+        for (let i = 0; i < MAX_STEPS; i++) {
+            const point = add(from, direction, t);
+            if (length(point) > object.radius * OUTSIDE) {
+                best = direction;
+                bestRise = rise;
+                break;
+            }
+            const distance = object.distance(point);
+            if (distance < Math.max(t * CLEARANCE, room * 0.5)) break;
+            t += distance;
+        }
+        if (direction === up && best) break;
+    }
+    return best;
+}
+
+/**
+ * Points to fly through from `from` to `radius` from the center without touching the surface, or
+ * null where no way is found.
+ */
+export function wayOut(object, from, radius) {
+    const path = [from];
+    for (let hop = 0; hop < MAX_HOPS; hop++) {
+        const here = path.at(-1);
+        const direction = clearWay(object, here);
+        if (direction) {
+            const middle = -dot(here, direction);
+            const half = Math.max(middle ** 2 - dot(here, here) + radius ** 2, 0);
+            path.push(add(here, direction, middle + Math.sqrt(half)));
+            return path;
+        }
+        // Around a corner: to the most open spot in sight
+        let best = null;
+        let most = object.distance(here) * 1.05;
+        for (const towards of DIRECTIONS) {
+            const t = hit(object, here, towards, CLEARANCE);
+            for (const share of [0.3, 0.6]) {
+                const next = add(here, towards, (t ?? object.radius) * share);
+                const distance = object.distance(next);
+                if (distance > most) {
+                    most = distance;
+                    best = next;
+                }
+            }
+        }
+        if (!best) return null;
+        path.push(best);
+    }
+    return null;
+}
+
+/** Axes of a camera that looks along `forward` with `up` upwards. */
+export function axes(forward, up) {
+    const F = normalized(forward);
+    let R = cross(F, up);
+    if (length(R) < 1e-4) R = cross(F, Math.abs(F[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0]);
+    R = normalized(R);
+    return { forward: F, right: R, up: cross(R, F) };
+}
+
+export const angleBetween = (a, b) => Math.acos(clamp(dot(a, b), -1, 1));

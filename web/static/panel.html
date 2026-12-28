@@ -1,0 +1,116 @@
+    <aside id="panel">
+        <header>
+            <h1>Mandelbulb</h1>
+            <button id="toggle-help" type="button" aria-expanded="false" aria-controls="help" title="How to get around">?</button>
+            <button id="toggle-panel" type="button" aria-expanded="true" aria-controls="panel-body" title="Hide controls">–</button>
+            <button id="quick" type="button">Find a place</button>
+        </header>
+        <div id="panel-body">
+            <div id="help" hidden>
+                <dl class="mouse">
+                    <dt>Scroll</dt><dd>Fly closer or back</dd>
+                    <dt>Click</dt><dd>Fly to that spot</dd>
+                    <dt>Right-click</dt><dd>Fly back</dd>
+                    <dt>Drag</dt><dd>Move over the surface</dd>
+                    <dt>Right-drag</dt><dd>Look around the spot</dd>
+                    <dt>W A S D</dt><dd>Fly</dd>
+                    <dt>Arrows</dt><dd>Look</dd>
+                    <dt>+ and −</dt><dd>Closer and back</dd>
+                    <dt>F</dt><dd>Find a place</dd>
+                    <dt>Space</dt><dd>Auto zoom (click to steer)</dd>
+                    <dt>R</dt><dd>Reset</dd>
+                </dl>
+                <dl class="touch">
+                    <dt>Pinch</dt><dd>Fly closer or back</dd>
+                    <dt>Tap</dt><dd>Fly to that spot</dd>
+                    <dt>Drag</dt><dd>Move over the surface</dd>
+                    <dt>Two-finger drag</dt><dd>Look around the spot</dd>
+                    <dt>Tap during auto zoom</dt><dd>Steer</dd>
+                </dl>
+            </div>
+            <select id="location" aria-label="Location"></select>
+            <div class="row even">
+                <button id="auto-zoom" type="button" aria-pressed="false" title="Space">Auto zoom</button>
+                <button id="find-place" type="button" title="F">Find a place</button>
+            </div>
+            <div class="row even">
+                <button id="zoom-out" type="button" title="−">Zoom out</button>
+                <button id="reset" type="button" title="R">Reset</button>
+            </div>
+            <p id="readout"><span id="zoom"></span><span id="zoom-limit" hidden>Maximum zoom reached</span></p>
+
+            <details id="shape" name="section">
+                <summary>Shape</summary>
+                <div class="section">
+                    <div class="field">
+                        <label for="power">Power <output id="power-value"></output></label>
+                        <div class="row">
+                            <input id="power" type="range" step="0.05">
+                            <button id="morph" type="button" aria-pressed="false">Morph</button>
+                        </div>
+                    </div>
+                    <button id="auto-turn" type="button" aria-pressed="false">Auto turn</button>
+                </div>
+            </details>
+
+            <details id="colors" name="section">
+                <summary>Colors</summary>
+                <div class="section">
+                    <div class="field">
+                        <label for="palette">Palette</label>
+                        <div class="row">
+                            <select id="palette"></select>
+                            <button id="random-palette" type="button">Random</button>
+                        </div>
+                    </div>
+                    <label>Density
+                        <input id="density" type="range" min="0.1" max="3" step="0.01">
+                    </label>
+                    <label>Shift
+                        <input id="shift" type="range" min="0" max="1" step="0.005">
+                    </label>
+                    <details>
+                        <summary>Light and background</summary>
+                        <div class="section">
+                            <label>Light direction
+                                <input id="light" type="range" min="0" max="360" step="1">
+                            </label>
+                            <label>Edge glow
+                                <input id="rim" type="range" min="0" max="2" step="0.01">
+                            </label>
+                            <label>Shadows
+                                <input id="shadows" type="range" min="0" max="3" step="0.01">
+                            </label>
+                            <label>Haze
+                                <input id="haze" type="range" min="0" max="2" step="0.01">
+                            </label>
+                            <label>Background
+                                <input id="background" type="range" min="0" max="3" step="0.01">
+                            </label>
+                        </div>
+                    </details>
+                    <button id="reset-colors" type="button">Reset colors</button>
+                </div>
+            </details>
+
+            <details id="settings" name="section">
+                <summary>Settings</summary>
+                <div class="section">
+                    <label>Zoom speed
+                        <select id="zoom-speed">
+                            <option value="0.25">Slow</option>
+                            <option value="0.5" selected>Normal</option>
+                            <option value="1">Fast</option>
+                        </select>
+                    </label>
+                    <label>Quality
+                        <select id="quality">
+                            <option value="0.5">Low</option>
+                            <option value="1" selected>Standard</option>
+                            <option value="2">High</option>
+                        </select>
+                    </label>
+                </div>
+            </details>
+        </div>
+    </aside>

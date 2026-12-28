@@ -1,0 +1,345 @@
+:root {
+    --panel-bg: rgba(28, 28, 28, 0.96);
+    --panel-border: rgba(255, 255, 255, 0.12);
+    --text: #eee;
+    --muted: #bbb;
+    --accent: #f8c95f;
+    --control-bg: #3a3a3a;
+    color-scheme: dark;
+}
+
+html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+    color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+#view {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    user-select: none;
+}
+
+#view.dragging {
+    cursor: grabbing;
+}
+
+#panel {
+    position: fixed;
+    z-index: 1;
+    top: 12px;
+    left: 12px;
+    width: min(300px, calc(100vw - 24px));
+    background: var(--panel-bg);
+    border-radius: 4px;
+    box-sizing: border-box;
+}
+
+#panel header {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+}
+
+#panel-body {
+    max-height: calc(100vh - 80px);
+    max-height: calc(100dvh - 80px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+#panel h1 {
+    flex: 1;
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+#panel-body {
+    display: grid;
+    gap: 10px;
+    padding: 0 12px 12px;
+}
+
+#panel.collapsed {
+    width: auto;
+}
+
+#panel.collapsed header {
+    padding: 6px;
+}
+
+#panel.collapsed :is(h1, #toggle-help, #panel-body), #panel:not(.collapsed) #quick {
+    display: none;
+}
+
+label {
+    display: grid;
+    gap: 4px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.field {
+    display: grid;
+    gap: 4px;
+}
+
+select, input, button {
+    font: inherit;
+    color: var(--text);
+    background: var(--control-bg);
+    border: 1px solid transparent;
+    border-radius: 3px;
+    padding: 6px 8px;
+}
+
+select option {
+    background: #2a2a2a;
+}
+
+button {
+    cursor: pointer;
+    /* Tapping twice is not a zoom of the page */
+    touch-action: manipulation;
+}
+
+/* Touchscreens would leave it on the button tapped last */
+@media (hover: hover) {
+    button:hover:not(:disabled) {
+        background: #4a4a4a;
+    }
+}
+
+button:active:not(:disabled) {
+    background: #555;
+}
+
+button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+#panel:not(.collapsed) :is(#toggle-help, #toggle-panel) {
+    padding: 0 8px;
+    line-height: 20px;
+}
+
+.row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+}
+
+.row.even {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    grid-template-columns: none;
+}
+
+#readout {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+}
+
+#zoom {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+#shape {
+    border-top: 1px solid var(--panel-border);
+    padding-top: 10px;
+}
+
+details details .section {
+    padding-left: 12px;
+}
+
+summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 13px;
+    user-select: none;
+}
+
+summary:hover {
+    color: var(--text);
+}
+
+details[open] > summary {
+    margin-bottom: 8px;
+}
+
+.section {
+    display: grid;
+    gap: 10px;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+input[type="range"] {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    accent-color: var(--accent);
+}
+
+#help {
+    font-size: 13px;
+}
+
+#help dl {
+    grid-template-columns: auto 1fr;
+    gap: 2px 12px;
+    margin: 0;
+}
+
+#help dt {
+    color: var(--muted);
+}
+
+#help dd {
+    margin: 0;
+}
+
+.mouse {
+    display: grid;
+}
+
+.touch {
+    display: none;
+}
+
+@media (pointer: coarse) {
+    .mouse {
+        display: none;
+    }
+
+    .touch {
+        display: grid;
+    }
+}
+
+output {
+    float: right;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+
+button[aria-pressed="true"] {
+    border-color: var(--accent);
+}
+
+.links {
+    position: fixed;
+    bottom: 10px;
+    right: 10px;
+    display: flex;
+    gap: 15px;
+    padding: 3px 8px;
+    background: var(--panel-bg);
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+.links a {
+    color: var(--muted);
+    text-decoration: none;
+    transition: color 0.2s;
+}
+
+.links a:hover {
+    color: #fff;
+}
+
+#error {
+    position: fixed;
+    z-index: 2;
+    inset: auto 12px 48px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    background: #5c1a1a;
+    border-radius: 4px;
+}
+
+/* Sized for fingers. Safari on iPhones zooms the page into focused fields with smaller text. */
+@media (pointer: coarse) {
+    #panel :is(button, select) {
+        box-sizing: border-box;
+        min-height: 40px;
+        font-size: 16px;
+    }
+
+    #panel:not(.collapsed) :is(#toggle-help, #toggle-panel) {
+        min-width: 40px;
+    }
+
+    #panel header {
+        padding-block: 6px;
+    }
+
+    #panel summary {
+        padding-block: 8px;
+        font-size: 15px;
+    }
+
+    #panel-body, .section {
+        gap: 8px;
+    }
+
+    details[open] > summary {
+        margin-bottom: 0;
+    }
+
+    input[type="range"] {
+        height: 32px;
+    }
+}
+
+/* At the bottom of phones, within reach of a thumb and with the picture in view above */
+@media (max-width: 600px) and (orientation: portrait) {
+    #panel {
+        inset: auto 0 0;
+        width: auto;
+        border-radius: 8px 8px 0 0;
+    }
+
+    #panel.collapsed {
+        inset: auto auto 12px 12px;
+        border-radius: 4px;
+    }
+
+    #panel-body {
+        max-height: 45vh;
+        max-height: 45dvh;
+    }
+
+    .links {
+        top: 12px;
+        bottom: auto;
+    }
+
+    #error {
+        inset: 12px 12px auto;
+    }
+}
