@@ -33,6 +33,9 @@ struct MandelbulbMaterial {
 @group(2) @binding(0)
 var<uniform> material: MandelbulbMaterial;
 
+// Set by `render_ray`: how far along the ray there is room for all rays of the same pixel
+var<private> clear_until: f32;
+
 // Every point further than this from the origin escapes on the first iteration of
 // `sd_mandelbulb`, so the fractal surface lies entirely inside this radius
 const BAILOUT: f32 = 2.0;
@@ -352,7 +355,9 @@ fn shade_hit(rd: vec3<f32>, t: f32, pixel: f32) -> vec3<f32> {
     return shade(rd, t, hit.trap, hit.fine, threshold);
 }
 
-fn render_ray(uv: vec2<f32>) -> vec3<f32> {
+// `start` is a distance that is known to be clear
+fn render_ray(uv: vec2<f32>, start: f32) -> vec3<f32> {
+    clear_until = 0.0;
     let rd = rotate_vector_inverse(normalize(vec3<f32>(uv, FOCAL_LENGTH)), material.camera_rotation);
     let pixel = 2.0 / (material.resolution.y * FOCAL_LENGTH * material.detail);
 
@@ -363,9 +368,12 @@ fn render_ray(uv: vec2<f32>) -> vec3<f32> {
     let discriminant = b * b - eye_dist * eye_dist + bound * bound;
     if (discriminant < 0.0) { return background(rd); }
     let end = min(sqrt(discriminant) - b, material.max_dist);
-    var t = max(0.0, -b - sqrt(discriminant));
+    var t = max(start, max(0.0, -b - sqrt(discriminant)));
+    clear_until = t;
+    var is_clear = true;
 
-    var overstep = OVERSTEP;
+    // Not much is left to skip when starting close to the surface
+    var overstep = select(OVERSTEP, 1.0, start > 0.0);
     var last_dist = 0.0;
     var last_step = 0.0;
     var last_thresholds = 1.0;
@@ -387,6 +395,9 @@ fn render_ray(uv: vec2<f32>) -> vec3<f32> {
         if (dist < threshold) {
             return shade_hit(rd, refine_hit(rd, t, last_step, last_thresholds, dist / threshold, pixel), pixel);
         }
+
+        is_clear = is_clear && dist * here.reach > 2.0 * threshold * material.detail;
+        if (is_clear) { clear_until = t; }
 
         // Stop half a threshold short
         last_dist = (dist - 0.5 * threshold) * here.reach * material.step_factor;
@@ -419,13 +430,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         for (var i = 0; i < 4; i++) {
             var uv = (in.uv + offsets[i]) * 2.0 - 1.0;
             uv.x *= aspect;
-            total += render_ray(uv);
+            total += render_ray(uv, 0.0);
         }
         col = total * 0.25;
     } else {
         var uv = in.uv * 2.0 - 1.0;
         uv.x *= aspect;
-        col = render_ray(uv);
+        col = render_ray(uv, 0.0);
     }
 
     // Linear color, the sRGB render target applies the gamma correction

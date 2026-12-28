@@ -12,8 +12,11 @@ rm -rf "$OUT"
 mkdir "$OUT"
 cp web/static/* "$OUT/"
 for shader in assets/shaders/*.wgsl; do
-    naga "$shader" "$OUT/$(basename "$shader" .wgsl).frag" \
-        --profile es300 --entry-point fragment --shader-stage fragment
+    name=$(basename "$shader" .wgsl)
+    cat "$shader" web/sample.wgsl > "$OUT/$name.wgsl"
+    naga "$OUT/$name.wgsl" "$OUT/$name.frag" \
+        --profile es300 --entry-point fragment_sample --shader-stage fragment
+    rm "$OUT/$name.wgsl"
 done
 
 # Everything the page loads goes into a directory named after its contents, so browsers can keep
