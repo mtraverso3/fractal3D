@@ -7,7 +7,7 @@ import { Renderer } from './renderer.js';
 const NO_WEBGL = 'This page needs WebGL2, which this browser doesn’t support or has turned off.';
 const FAILED = 'Something went wrong while loading. Try reloading the page.';
 // Longer steps, like after switching back to the tab, would make the view jump
-const LONGEST_STEP = 0.05;
+const LONGEST_STEP = 0.2;
 
 const canvas = document.getElementById('view');
 
