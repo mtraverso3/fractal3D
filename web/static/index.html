@@ -17,11 +17,14 @@
     <link rel="modulepreload" href="main.js">
     <link rel="modulepreload" href="camera.js">
     <link rel="modulepreload" href="input.js">
+    <link rel="modulepreload" href="link.js">
     <link rel="modulepreload" href="mandelbulb.js">
     <link rel="modulepreload" href="pace.js">
     <link rel="modulepreload" href="panel.js">
+    <link rel="modulepreload" href="picture.js">
     <link rel="modulepreload" href="places.js">
     <link rel="modulepreload" href="renderer.js">
+    <link rel="modulepreload" href="saved.js">
     <link rel="modulepreload" href="surface.js">
     <link rel="modulepreload" href="vector.js">
     <link rel="preload" href="mandelbulb.frag" as="fetch" crossorigin>
@@ -117,6 +120,25 @@
                         </div>
                     </details>
                     <button id="reset-colors" type="button">Reset colors</button>
+                </div>
+            </details>
+
+            <details id="share" name="section">
+                <summary>Save and share</summary>
+                <div class="section">
+                    <div class="row even">
+                        <button id="save-place" type="button" title="Saved in this browser only">Save place</button>
+                        <button id="copy-link" type="button">Copy link</button>
+                    </div>
+                    <p class="hint" id="places-full" hidden>Storage is full. Remove a place first.</p>
+                    <ul id="saved-places" hidden></ul>
+                    <div class="field">
+                        <label for="image-size">Image</label>
+                        <div class="row">
+                            <select id="image-size"></select>
+                            <button id="save-image" type="button">Save image</button>
+                        </div>
+                    </div>
                 </div>
             </details>
 

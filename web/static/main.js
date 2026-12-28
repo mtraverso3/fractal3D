@@ -2,6 +2,7 @@ import { createCamera } from './camera.js';
 import { setupInput } from './input.js';
 import { createMandelbulb } from './mandelbulb.js';
 import { setupPanel, viewCenter } from './panel.js';
+import { pictureSizes, takePicture, thumbnailOf } from './picture.js';
 import { Renderer } from './renderer.js';
 
 const NO_WEBGL = 'This page needs WebGL2, which this browser doesn’t support or has turned off.';
@@ -51,7 +52,18 @@ async function start() {
         requestFrame();
     };
 
-    const panel = setupPanel(object, camera, changed);
+    const source = loadShader(object.shader);
+    const panel = setupPanel(object, camera, {
+        changed,
+        thumbnail() {
+            renderer?.showAgain();
+            return thumbnailOf(canvas, viewCenter());
+        },
+        sizes: () => pictureSizes(canvas),
+        takePicture: async (options) => takePicture({
+            canvas, view: camera.view, settings: object.uniforms(panel.settings), source: await source, ...options,
+        }),
+    });
     const { toggleAutoZoom, findPlace, reset, wandered } = panel;
     const input = setupInput(canvas, camera, {
         center: viewCenter, changed, toggleAutoZoom, findPlace, reset, wandered,
@@ -81,7 +93,7 @@ async function start() {
         if (isMoving || renderer.isRefining) requestFrame();
     }
 
-    const created = new Renderer(canvas, await loadShader(object.shader));
+    const created = new Renderer(canvas, await source);
     canvas.addEventListener('webglcontextlost', (event) => {
         event.preventDefault();
         renderer = null;
