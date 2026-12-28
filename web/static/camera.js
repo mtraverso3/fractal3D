@@ -15,6 +15,9 @@ const FLIGHT_RADIUS = 1.6;
 const DRAG_OVER = 0.22;
 const DRAG_TURNS = 0.9;
 
+// Seconds until turning by itself is at full speed
+const TURN_EASING = 1.5;
+
 // Shares per second
 const ZOOM_EASING = 11;
 const GLIDE_FRICTION = 4.5;
@@ -41,7 +44,7 @@ export function createCamera(object) {
     // How high over the surface a drag or a turn started, which it keeps
     let height = 0;
     let autoZoom = null;
-    let turning = false;
+    let turning = null;
 
     const distance = () => object.distance(eye);
     const face = (view) => {
@@ -259,7 +262,7 @@ export function createCamera(object) {
         glide = null;
         flight = null;
         autoZoom = null;
-        turning = false;
+        turning = null;
         height = distance();
     }
 
@@ -304,7 +307,12 @@ export function createCamera(object) {
         },
 
         get isTurning() {
-            return turning;
+            return turning !== null;
+        },
+
+        /** Whether the view shows the shape from outside, rather than its surface from up close. */
+        get isFarAway() {
+            return distance() > DRAG_OVER * object.radius;
         },
 
         get isFlying() {
@@ -381,10 +389,10 @@ export function createCamera(object) {
             if (autoZoom) autoZoom.speed = speed;
         },
 
-        toggleTurning() {
-            const start = !turning;
+        /** Turns around the object until something else moves the camera. */
+        startTurning() {
             stop();
-            turning = start;
+            turning = { time: 0, height };
         },
 
         /** Flies with keys: forward and right, and turning right and up, each from -1 to 1. */
@@ -441,8 +449,11 @@ export function createCamera(object) {
                 isMoving = true;
             }
             if (turning) {
-                height = distance();
-                turnAround([0, 0, 0], 0.12 * seconds, 0.05 * seconds);
+                turning.time += seconds;
+                // Only close to the surface there is something to get over
+                height = camera.isFarAway ? 0 : Math.min(distance(), turning.height);
+                const angle = seconds * smoothstep(0, TURN_EASING, turning.time);
+                turnAround([0, 0, 0], 0.12 * angle, 0.05 * angle);
                 isMoving = true;
             }
             return isMoving;

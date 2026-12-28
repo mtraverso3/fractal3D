@@ -17,7 +17,7 @@ const DEFAULT_COLORS = {
 };
 const FIRST_SHAPE = 'Mandelbulb';
 // Radians per second through the powers and back
-const MORPH_SPEED = 0.25;
+const SWEEP_SPEED = 0.1;
 const SUPERSCRIPTS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const READOUT_MS = 120;
 
@@ -59,7 +59,9 @@ export function setupPanel(object, camera, changed) {
     const colors = { palette: 'Standard', custom: null, ...DEFAULT_COLORS };
     // The name of the shape or place shown, or '' after moving away from a place
     let location = FIRST_SHAPE;
-    let morph = null;
+    // How far a sweep through the powers is, in radians
+    let sweep = null;
+    let turnsAlone = !calmMotion.matches;
     let readoutTime = 0;
 
     const startPlace = () => camera.startPlace(innerWidth / innerHeight);
@@ -76,8 +78,8 @@ export function setupPanel(object, camera, changed) {
         $('auto-zoom').textContent = camera.isAutoZooming ? 'Stop zooming' : 'Auto zoom';
         $('auto-zoom').setAttribute('aria-pressed', String(camera.isAutoZooming));
         $('quick').textContent = camera.isAutoZooming ? 'Stop zooming' : 'Find a place';
-        $('auto-turn').setAttribute('aria-pressed', String(camera.isTurning));
-        $('morph').setAttribute('aria-pressed', String(morph !== null));
+        $('auto-turn').setAttribute('aria-pressed', String(turnsAlone));
+        $('sweep').setAttribute('aria-pressed', String(sweep !== null));
         $('power').value = object.power;
         $('power-value').textContent = Number(object.power.toFixed(1));
         $('palette').value = colors.custom ? CUSTOM : colors.palette;
@@ -94,7 +96,7 @@ export function setupPanel(object, camera, changed) {
         const shape = SHAPES[name] ?? SHAPES[FIRST_SHAPE];
         const place = name in SHAPES ? startPlace() : placeNamed(name);
         const isSame = object.power === shape.power && String(object.julia) === String(shape.julia ?? null);
-        morph = null;
+        sweep = null;
         location = name;
         object.power = shape.power;
         object.julia = shape.julia ?? null;
@@ -144,16 +146,20 @@ export function setupPanel(object, camera, changed) {
     $('zoom-speed').addEventListener('change', (event) => camera.setAutoZoomSpeed(Number(event.target.value)));
 
     $('power').addEventListener('input', (event) => act(() => {
-        morph = null;
-        camera.stop();
+        sweep = null;
+        if (!camera.isTurning) camera.stop();
         setPower(Number(event.target.value));
     })());
-    $('morph').addEventListener('click', act(() => {
-        const [low, high] = [POWER_RANGE[0], 12];
-        const share = clamp((object.power - low) / (high - low), 0, 1);
-        morph = morph ? null : { low, high, phase: Math.acos(1 - 2 * share) };
+    $('sweep').addEventListener('click', act(() => {
+        const [low, high] = POWER_RANGE.map(Math.log);
+        const share = clamp((Math.log(object.power) - low) / (high - low), 0, 1);
+        sweep = sweep === null ? Math.acos(1 - 2 * share) : null;
     }));
-    $('auto-turn').addEventListener('click', act(() => camera.toggleTurning()));
+    $('auto-turn').addEventListener('click', act(() => {
+        turnsAlone = !turnsAlone;
+        if (turnsAlone) camera.startTurning();
+        else if (camera.isTurning) camera.stop();
+    }));
 
     $('palette').addEventListener('change', (event) => act(() => {
         colors.palette = event.target.value;
@@ -188,6 +194,7 @@ export function setupPanel(object, camera, changed) {
     if (matchMedia('(max-width: 600px), (max-height: 500px)').matches) setCollapsed(true);
 
     camera.flyTo(startPlace(), { instantly: true });
+    if (turnsAlone) camera.startTurning();
     update();
 
     return {
@@ -200,17 +207,18 @@ export function setupPanel(object, camera, changed) {
             update();
         },
 
-        /** Flies from the whole shape down to the first place, unless the user is quicker. */
-        showAround() {
-            if (location === FIRST_SHAPE) act(() => goTo(Object.keys(PLACES)[0]))();
+        /** To call once the view was left alone for a while. */
+        rest() {
+            if (turnsAlone && camera.isFarAway) act(() => camera.startTurning())();
         },
 
-        /** Morphs on by `seconds`. Returns whether the shape changes. */
+        /** Sweeps on by `seconds`. Returns whether the shape changes. */
         step(seconds) {
-            if (!morph) return false;
-            morph.phase += MORPH_SPEED * seconds;
-            const { low, high, phase } = morph;
-            setPower(low + ((high - low) * (1 - Math.cos(phase))) / 2);
+            if (sweep === null) return false;
+            sweep += SWEEP_SPEED * seconds;
+            // The same factor per step, as the lower powers change the shape more
+            const [low, high] = POWER_RANGE;
+            setPower(low * (high / low) ** ((1 - Math.cos(sweep)) / 2));
             $('power').value = object.power;
             $('power-value').textContent = Number(object.power.toFixed(1));
             return true;

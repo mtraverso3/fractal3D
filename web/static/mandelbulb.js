@@ -24,7 +24,7 @@ export const SHAPES = {
     'Smooth shell': { power: 8, julia: [0.35, 0.35, -0.35] },
 };
 
-export const POWER_RANGE = [2, 16];
+export const POWER_RANGE = [1, 16];
 
 // Angles times 8, by squaring complex numbers three times
 function raisedTo8([x, y, z]) {

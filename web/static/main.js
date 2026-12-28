@@ -9,6 +9,9 @@ const FAILED = 'Something went wrong while loading. Try reloading the page.';
 // Longer steps, like after switching back to the tab, would make the view jump
 const LONGEST_STEP = 0.2;
 
+// How long the view stays still before it turns by itself
+const REST_MS = 3000;
+
 const canvas = document.getElementById('view');
 
 function fail(error) {
@@ -34,6 +37,7 @@ async function start() {
     let last = 0;
     let isChanged = true;
     let wasMoving = false;
+    let rest = 0;
 
     // Asks for one frame. The next is only asked for while something moves or the picture is not
     // finished yet, so after that a still view costs nothing.
@@ -41,12 +45,14 @@ async function start() {
         if (renderer && !frame) frame = requestAnimationFrame(draw);
     };
     const changed = () => {
+        clearTimeout(rest);
+        rest = 0;
         isChanged = true;
         requestFrame();
     };
 
     const panel = setupPanel(object, camera, changed);
-    const { toggleAutoZoom, findPlace, reset, wandered, showAround } = panel;
+    const { toggleAutoZoom, findPlace, reset, wandered } = panel;
     const input = setupInput(canvas, camera, {
         center: viewCenter, changed, toggleAutoZoom, findPlace, reset, wandered,
     });
@@ -55,7 +61,14 @@ async function start() {
         frame = 0;
         const seconds = last ? Math.min((now - last) / 1000, LONGEST_STEP) : 0;
         // Every one has to move on, so no short circuits
-        const isMoving = [input, camera, panel].map((part) => part.step(seconds)).some(Boolean);
+        const moves = [input, camera, panel].map((part) => part.step(seconds));
+        const isMoving = moves.some(Boolean);
+        if (moves[0] || moves[1]) {
+            clearTimeout(rest);
+            rest = 0;
+        } else {
+            rest ||= setTimeout(panel.rest, REST_MS);
+        }
         last = isMoving ? now : 0;
         if (isMoving || wasMoving || isChanged) {
             isChanged = false;
@@ -83,7 +96,6 @@ async function start() {
 
     await compile();
     document.getElementById('loading').hidden = true;
-    setTimeout(showAround, 900);
 }
 
 start().catch(fail);

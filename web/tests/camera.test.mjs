@@ -90,3 +90,25 @@ test('a shape that grows over the camera moves it out', () => {
         }
     }
 });
+
+test('turning keeps the whole shape in view at any power', () => {
+    const { object, camera, run } = setup();
+    camera.flyTo(camera.startPlace(1), { instantly: true });
+    const far = length(camera.place.eye);
+    camera.startTurning();
+    for (const power of [8, 16, 5, 3, 2, 1.5, 1]) {
+        object.power = power;
+        camera.objectChanged();
+        run(3000);
+        assert.ok(camera.isTurning && camera.isFarAway, `too close at power ${power}`);
+        assert.ok(Math.abs(length(camera.place.eye) - far) < 1e-6, `drifts at power ${power}`);
+    }
+});
+
+test('turning close to the surface does not drift away', () => {
+    const { object, camera, run } = setup();
+    camera.flyTo(placeNamed('Canyon'), { instantly: true });
+    camera.startTurning();
+    run(6000);
+    assert.ok(length(camera.place.eye) < object.radius * 1.1);
+});

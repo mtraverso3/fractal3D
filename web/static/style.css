@@ -161,7 +161,7 @@ button:disabled {
     font-variant-numeric: tabular-nums;
 }
 
-#shape {
+#colors {
     border-top: 1px solid var(--panel-border);
     padding-top: 10px;
 }
