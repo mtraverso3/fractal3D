@@ -63,11 +63,44 @@ fn palette(t: f32) -> vec3<f32> {
     return a + b * cos(TAU * (c * t + d));
 }
 
+fn complex_square(a: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(a.x * a.x - a.y * a.y, 2.0 * a.x * a.y);
+}
+
+// `sd_mandelbulb` for power 8, without any trigonometry. Multiplying an angle by 8 is the same
+// as squaring a complex number at that angle three times.
+fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>) -> vec2<f32> {
+    var z = p;
+    var dr = 1.0;
+    var r = 0.0;
+    var trap = 1e20;
+
+    for (var i = 0u; i < material.mandel_iters; i++) {
+        r = length(z);
+        if (r > BAILOUT) { break; }
+        trap = min(trap, r);
+
+        let r2 = r * r;
+        dr = 8.0 * r2 * r2 * r2 * r * dr + 1.0;
+
+        let rho = length(z.xy);
+        // on the axis phi is undefined, use 0 like atan2 does
+        let xy = select(vec2<f32>(1.0, 0.0), z.xy / rho, rho > 0.0);
+        let theta = complex_square(complex_square(complex_square(vec2<f32>(z.z, rho)))); // r^8 * (cos, sin)
+        let phi = complex_square(complex_square(complex_square(xy)));                    // (cos, sin)
+        z = vec3<f32>(theta.y * phi, theta.x) + c;
+    }
+
+    return vec2<f32>(0.5 * log(r) * r / dr, trap);
+}
+
 // Mandelbulb SDF, given current point p, estimates distance to the fractal surface along with orbit trap value
 fn sd_mandelbulb(p: vec3<f32>) -> vec2<f32> {
     let power = material.power;
     // julia mode adds a fixed constant instead of the sample point
     let c = select(p, material.julia.xyz, material.julia.w > 0.5);
+
+    if (power == 8.0) { return sd_mandelbulb_8(p, c); }
 
     var z = p;
     var dr = 1.0;
@@ -200,6 +233,15 @@ fn shade(p: vec3<f32>, ro: vec3<f32>, trap: f32, t: f32, threshold: f32, step_fr
     return mix(col, vec3<f32>(0.01, 0.01, 0.02), 1.0 - exp(-material.fog_density * t));
 }
 
+// Radius around the origin that contains the whole surface. Once r^(power-1) > 2, adding the
+// sample point can no longer shrink the orbit, so everything further out escapes.
+// `margin` covers the hit threshold.
+fn bounding_radius(margin: f32) -> f32 {
+    // with very few iterations the estimate is still tiny well outside of it
+    if (material.julia.w > 0.5 || material.power <= 2.0 || material.mandel_iters < 3u) { return BAILOUT; }
+    return min(pow(2.0, 1.0 / (material.power - 1.0)) + margin, BAILOUT);
+}
+
 // Pseudo random value in [0, 1)
 fn hash(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(0.1031, 0.1030));
@@ -223,6 +265,13 @@ fn refine_hit(ro: vec3<f32>, rd: vec3<f32>, t_hit: f32, last_step: f32, pixel: f
     return vec3<f32>(t, data.y, max(t * pixel, MIN_THRESHOLD));
 }
 
+// Background gradient with a halo around the fractal
+fn background(uv: vec2<f32>, rd: vec3<f32>, to_origin: vec3<f32>) -> vec3<f32> {
+    let bg = exp(uv.y - 2.0) * vec3<f32>(0.2, 0.4, 0.8) * material.background_glow_intensity;
+    let halo = clamp(dot(to_origin, rd), 0.0, 1.0);
+    return bg + vec3<f32>(0.02, 0.02, 0.08) * pow(halo, 17.0);
+}
+
 // ro is the ray origin in world space, to_origin the unit vector from ro towards the origin
 fn render_ray(uv: vec2<f32>, ro: vec3<f32>, to_origin: vec3<f32>, seed: vec2<f32>) -> vec3<f32> {
     let rd = rotate_vector_inverse(normalize(vec3<f32>(uv, FOCAL_LENGTH)), material.camera_rotation);
@@ -231,16 +280,24 @@ fn render_ray(uv: vec2<f32>, ro: vec3<f32>, to_origin: vec3<f32>, seed: vec2<f32
     // so detail stays sharp when zooming in instead of being limited by a fixed threshold
     let pixel = 2.0 / (material.resolution.y * FOCAL_LENGTH * material.detail);
 
+    // Rays that miss the bounding sphere can't hit anything
+    let eye_dist = length(ro);
+    let bound = bounding_radius(0.02 + 4.0 * pixel * eye_dist);
+    let b = dot(ro, rd);
+    let c = dot(ro, ro) - bound * bound;
+    let discriminant = b * b - c;
+    if (c > 0.0 && (b > 0.0 || discriminant < 0.0)) { return background(uv, rd, to_origin); }
+
     let steps = material.ray_steps;
-    var t = 0.0;
+    // From far away the SDF overestimates and would step past the surface, so start at the sphere
+    var t = select(0.0, -b - sqrt(max(discriminant, 0.0)), eye_dist > 2.0 * BAILOUT);
     var last_step = 0.0;
 
     for (var i = 0u; i < steps; i++) {
         let p = ro + rd * t;
 
-        // Outside the bailout sphere the SDF is >= 0.5*ln(2)*2, far above any hit threshold, and
-        // a ray moving away from the origin only gets further out, so it can never hit
-        if (dot(p, p) > BAILOUT * BAILOUT && dot(p, rd) > 0.0) { break; }
+        // Outside the bounding sphere, a ray moving away from the origin can never hit
+        if (dot(p, p) > bound * bound && dot(p, rd) > 0.0) { break; }
 
         let dist = map(p);
         let threshold = max(t * pixel, MIN_THRESHOLD);
@@ -257,10 +314,7 @@ fn render_ray(uv: vec2<f32>, ro: vec3<f32>, to_origin: vec3<f32>, seed: vec2<f32
         if (t > material.max_dist) { break; }
     }
 
-    // missed: background gradient with a halo around the fractal
-    let bg = exp(uv.y - 2.0) * vec3<f32>(0.2, 0.4, 0.8) * material.background_glow_intensity;
-    let halo = clamp(dot(to_origin, rd), 0.0, 1.0);
-    return bg + vec3<f32>(0.02, 0.02, 0.08) * pow(halo, 17.0);
+    return background(uv, rd, to_origin);
 }
 
 @fragment
