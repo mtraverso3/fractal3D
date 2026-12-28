@@ -12,18 +12,20 @@ struct MandelbulbMaterial {
     max_dist: f32,
     detail: f32,                    // hit threshold in pixels is 1/detail
     step_factor: f32,               // shortens steps for formulas that overestimate distance
-    camera_zoom: f32,
-    camera_position: vec3<f32>,
+    eye: vec3<f32>,                 // where the rays start
+    surface_distance: f32,          // estimated distance from the eye to the surface
     camera_rotation: vec4<f32>,     // quaternion (x, y, z, w)
-    palette_id: u32,                // 0=Standard, 1=Fire, 2=Neon
-    light_pos_x: f32,
-    light_pos_y: f32,
+    light_angle: f32,               // radians around the view direction, 0 is from the right
     background_glow_intensity: f32,
     color_scale: f32,               // stretches the gradient
     color_offset: f32,              // shifts the colors
     ao_strength: f32,
     rim_strength: f32,
-    fog_density: f32,
+    haze: f32,
+    palette_a: vec3<f32>,           // cosine palette, see `palette`
+    palette_b: vec3<f32>,
+    palette_c: vec3<f32>,
+    palette_d: vec3<f32>,
     julia: vec4<f32>,               // xyz is the constant, w > 0.5 enables julia mode
     supersampling: u32,             // 0=off, 1=2x2 SSAA
 };
@@ -38,47 +40,52 @@ const TAU: f32 = 6.28318;
 const FOCAL_LENGTH: f32 = 1.5;
 // Keeps the hit threshold above f32 precision right in front of the camera
 const MIN_THRESHOLD: f32 = 1e-6;
+// Rays step this much further than the distance estimate and go back when that was too far
+const OVERSTEP: f32 = 1.4;
+
+struct Sample {
+    dist: f32,      // estimated distance to the surface
+    trap: f32,      // colors the overall shape
+    fine: f32,      // colors only the folds about the size of the view
+};
 
 // Inigo Quilez's cosine palette function, makes nice smooth color gradients
 // https://iquilezles.org/articles/palettes/
 fn palette(t: f32) -> vec3<f32> {
-    var a = vec3<f32>(0.5);
-    var b = vec3<f32>(0.5);
-    var c = vec3<f32>(1.0);
-    var d = vec3<f32>(0.263, 0.416, 0.557);
-
-    // Fire (Red/Yellow)
-    if (material.palette_id == 1u) {
-        a = vec3<f32>(0.5, 0.5, 0.0);
-        b = vec3<f32>(0.5, 0.5, 0.0);
-        c = vec3<f32>(0.1, 0.5, 0.0);
-        d = vec3<f32>(0.0);
-    }
-    // Neon (Purple/Green)
-    else if (material.palette_id == 2u) {
-        c = vec3<f32>(2.0, 1.0, 0.0);
-        d = vec3<f32>(0.5, 0.2, 0.25);
-    }
-
-    return a + b * cos(TAU * (c * t + d));
+    return material.palette_a + material.palette_b * cos(TAU * (material.palette_c * t + material.palette_d));
 }
 
 fn complex_square(a: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(a.x * a.x - a.y * a.y, 2.0 * a.x * a.y);
 }
 
+// About how much of the surface is in view, which colors and haze follow
+fn view_size() -> f32 {
+    return clamp(2.5 * material.surface_distance, 1e-6, 1.5);
+}
+
+// Orbit traps, the smallest radius reached. `dr` tells how small the folds of an iteration are:
+// ones too small to see are left out, and `fine` also leaves out ones much larger than the view.
+struct Traps { trap: f32, fine: f32 };
+
+fn update_traps(traps: Traps, r: f32, dr: f32, max_dr: f32) -> Traps {
+    let small = r + 0.12 * max(0.0, log(9.0 * dr / max_dr));
+    let large = 0.1 * max(0.0, -log(dr * view_size()));
+    return Traps(min(traps.trap, small), min(traps.fine, small + large));
+}
+
 // `sd_mandelbulb` for power 8, without any trigonometry. Multiplying an angle by 8 is the same
 // as squaring a complex number at that angle three times.
-fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>) -> vec2<f32> {
+fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
     var z = p;
     var dr = 1.0;
     var r = 0.0;
-    var trap = 1e20;
+    var traps = Traps(1e20, 1e20);
 
     for (var i = 0u; i < material.mandel_iters; i++) {
         r = length(z);
-        if (r > BAILOUT) { break; }
-        trap = min(trap, r);
+        traps = update_traps(traps, r, dr, max_dr);
+        if (r > BAILOUT || dr > max_dr) { break; }
 
         let r2 = r * r;
         dr = 8.0 * r2 * r2 * r2 * r * dr + 1.0;
@@ -91,26 +98,27 @@ fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>) -> vec2<f32> {
         z = vec3<f32>(theta.y * phi, theta.x) + c;
     }
 
-    return vec2<f32>(0.5 * log(r) * r / dr, trap);
+    return Sample(0.5 * log(r) * r / dr, traps.trap, traps.fine);
 }
 
-// Mandelbulb SDF, given current point p, estimates distance to the fractal surface along with orbit trap value
-fn sd_mandelbulb(p: vec3<f32>) -> vec2<f32> {
+// Estimated distance from p to the Mandelbulb. Stops once `dr` passes `max_dr`, further
+// iterations only add detail smaller than about 1/max_dr.
+fn sd_mandelbulb(p: vec3<f32>, max_dr: f32) -> Sample {
     let power = material.power;
     // julia mode adds a fixed constant instead of the sample point
     let c = select(p, material.julia.xyz, material.julia.w > 0.5);
 
-    if (power == 8.0) { return sd_mandelbulb_8(p, c); }
+    if (power == 8.0) { return sd_mandelbulb_8(p, c, max_dr); }
 
     var z = p;
     var dr = 1.0;
     var r = 0.0;
-    var trap = 1e20; // minimum radius reached, used for coloring
+    var traps = Traps(1e20, 1e20);
 
     for (var i = 0u; i < material.mandel_iters; i++) {
         r = length(z);
-        if (r > BAILOUT) { break; }
-        trap = min(trap, r);
+        traps = update_traps(traps, r, dr, max_dr);
+        if (r > BAILOUT || dr > max_dr) { break; }
 
         // convert to polar, then scale and rotate the angles. atan2 rather than acos(z / r),
         // which loses all precision near the poles where z / r rounds to 1
@@ -128,8 +136,7 @@ fn sd_mandelbulb(p: vec3<f32>) -> vec2<f32> {
     }
 
     // formula for distance estimation
-    let dist = 0.5 * log(r) * r / dr;
-    return vec2<f32>(dist, trap);
+    return Sample(0.5 * log(r) * r / dr, traps.trap, traps.fine);
 }
 
 fn sphere_fold(z: vec3<f32>) -> vec3<f32> {
@@ -149,8 +156,7 @@ fn box_fold(z: vec3<f32>) -> vec3<f32> {
     return clamp(z, vec3<f32>(-folding_limit), vec3<f32>(folding_limit)) * 2.0 - z;
 }
 
-// Work in progress, swap it in via `map_full`. Note that the escape early-out in
-// `render_ray` assumes the Mandelbulb's BAILOUT and must be removed for the Mandelbox.
+// Work in progress, swap it in via `map_full`, along with its own `bounding_radius`
 fn sd_mandelbox(p: vec3<f32>) -> vec2<f32> {
     let scale = material.power;
     let offset = select(p, material.julia.xyz, material.julia.w > 0.5);
@@ -175,156 +181,191 @@ fn rotate_vector_inverse(p: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
     return p + 2.0 * cross(u, cross(u, p) + q.w * p);
 }
 
-// Distance and orbit trap of the active fractal
-fn map_full(p: vec3<f32>) -> vec2<f32> {
-    return sd_mandelbulb(p);
+// The active fractal at p, which is relative to the eye
+fn map_full(p: vec3<f32>, max_dr: f32) -> Sample {
+    return sd_mandelbulb(material.eye + p, max_dr);
 }
 
 // Distance only, lets the compiler drop the orbit trap bookkeeping
-fn map(p: vec3<f32>) -> f32 {
-    return map_full(p).x;
+fn map(p: vec3<f32>, max_dr: f32) -> f32 {
+    return map_full(p, max_dr).dist;
+}
+
+// Radius around the origin that contains the whole surface, everything further out escapes. For
+// the Mandelbulb that is where r^(power-1) > 2, as adding the sample point can't shrink the orbit
+// from there on, and for julia shapes where the first iteration ends up outside of BAILOUT.
+// `margin` covers the hit threshold.
+fn bounding_radius(margin: f32) -> f32 {
+    // with very few iterations the estimate is still tiny well outside of it
+    if (material.power <= 2.0 || material.mandel_iters < 3u) { return BAILOUT; }
+    let mandelbulb = pow(2.0, 1.0 / (material.power - 1.0));
+    let julia = pow(BAILOUT + length(material.julia.xyz), 1.0 / material.power);
+    return min(select(mandelbulb, julia, material.julia.w > 0.5) + margin, BAILOUT);
 }
 
 // Surface normal using the tetrahedron technique: 4 SDF evaluations instead of the 6
 // needed for central differences, sampled at the same distance from p
 // see: https://iquilezles.org/articles/normalsSDF/
 fn calculate_normal(p: vec3<f32>, threshold: f32) -> vec3<f32> {
-    let h = threshold * 0.5 * 0.5773; // 1/sqrt(3), keeps the sample radius at threshold/2
+    let h = threshold * 1.2;
+    let max_dr = 20.0 / threshold;
     let k = vec2<f32>(1.0, -1.0);
-    return normalize(
-        k.xyy * map(p + k.xyy * h) +
-        k.yyx * map(p + k.yyx * h) +
-        k.yxy * map(p + k.yxy * h) +
-        k.xxx * map(p + k.xxx * h)
-    );
+    let gradient = (
+        k.xyy * map(p + k.xyy * h, max_dr) +
+        k.yyx * map(p + k.yyx * h, max_dr) +
+        k.yxy * map(p + k.yxy * h, max_dr) +
+        k.xxx * map(p + k.xxx * h, max_dr)
+    ) / h;
+    return select(-normalize(p), normalize(gradient), dot(gradient, gradient) > 0.0);
 }
 
-fn shade(p: vec3<f32>, ro: vec3<f32>, trap: f32, t: f32, threshold: f32, step_frac: f32) -> vec3<f32> {
+// How much open space there is above the surface, 0 to 1, measured at three sizes
+fn openness(p: vec3<f32>, normal: vec3<f32>, t: f32) -> f32 {
+    let offsets = t * vec3<f32>(0.02, 0.06, 0.16);
+    let room = vec3<f32>(
+        map(p + normal * offsets.x, 3.0 / offsets.x),
+        map(p + normal * offsets.y, 3.0 / offsets.y),
+        map(p + normal * offsets.z, 3.0 / offsets.z),
+    ) / (0.55 * offsets);
+    return dot(clamp(room, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.3, 0.4, 0.3));
+}
+
+// 0 close to the surface, 1 when the whole fractal is in view
+fn overview() -> f32 {
+    return min(view_size(), 1.0);
+}
+
+// What a ray sees behind the fractal: a halo around it from far away, ground and sky close up
+fn background(rd: vec3<f32>) -> vec3<f32> {
+    let up = normalize(material.eye);
+    let halo = pow(clamp(-dot(up, rd), 0.0, 1.0), 12.0);
+    let space = vec3<f32>(0.004, 0.004, 0.008) + vec3<f32>(0.02, 0.02, 0.05) * halo;
+
+    let sky = smoothstep(0.25, 0.75, 0.5 + 0.5 * dot(up, rd));
+    let air = mix(vec3<f32>(0.10, 0.075, 0.10), vec3<f32>(0.022, 0.026, 0.06), sky);
+
+    return mix(air, space, smoothstep(0.1, 0.9, overview())) * material.background_glow_intensity;
+}
+
+fn shade(rd: vec3<f32>, t: f32, trap: f32, fine: f32, threshold: f32) -> vec3<f32> {
+    let p = rd * t;
+    let up = normalize(material.eye);
     let normal = calculate_normal(p, threshold);
+    let open = openness(p, normal, t);
+    let dark = 1.0 - open;
 
-    // combine orbit trap and steps for more variation
-    let albedo = palette((trap + step_frac) * material.color_scale + material.color_offset);
+    // mostly colored by the folds in view, so close-ups get the full range of colors too
+    let albedo = palette((0.35 * trap + 0.7 * fine + 0.15 * dark) * material.color_scale + material.color_offset);
 
-    let light_pos = vec3<f32>(material.light_pos_x, material.light_pos_y, -3.0);
-    let light_dir = normalize(light_pos - p);
-    let view_dir = normalize(ro - p);
+    // the light moves with the camera, from slightly behind it
+    let light_dir = normalize(rotate_vector_inverse(
+        vec3<f32>(cos(material.light_angle), -sin(material.light_angle), -0.6),
+        material.camera_rotation,
+    ));
 
     // basic diffuse lighting based on angle to light
     let diff = max(dot(normal, light_dir), 0.0);
 
     // specular, see https://en.wikipedia.org/wiki/Blinn%E2%80%93Phong_reflection_model
-    let half_vec = normalize(light_dir + view_dir);
+    let half_vec = normalize(light_dir - rd);
     let spec = pow(max(dot(normal, half_vec), 0.0), 32.0);
 
     // rim lighting, edges perpendicular to view get a glow
-    let rim = pow(1.0 - max(dot(normal, view_dir), 0.0), 4.0);
+    let rim = pow(1.0 - max(-dot(normal, rd), 0.0), 4.0);
 
-    // fake ambient occlusion based on number of steps taken to hit surface
-    let ao = 1.0 - step_frac * material.ao_strength;
+    let ambient = albedo * (0.16 + 0.1 * dot(normal, up));
+    let diffuse_light = albedo * diff * vec3<f32>(1.05, 0.95, 0.85);
+    let specular_light = vec3<f32>(spec * 0.6 * open);
+    let rim_light = vec3<f32>(0.0, 0.35, 0.7) * rim * material.rim_strength;
 
-    let ambient = vec3<f32>(0.1) * albedo;
-    let diffuse_light = albedo * diff * vec3<f32>(1.0, 0.9, 0.8);
-    let specular_light = vec3<f32>(spec * 0.8);
-    let rim_light = vec3<f32>(0.0, 0.5, 1.0) * rim * material.rim_strength;
-
+    let ao = clamp(1.0 - 0.8 * dark * material.ao_strength, 0.04, 1.0);
     let col = (ambient + diffuse_light + specular_light + rim_light) * ao;
 
-    // some fog based on distance
-    return mix(col, vec3<f32>(0.01, 0.01, 0.02), 1.0 - exp(-material.fog_density * t));
+    // haze that starts at a distance relative to the size of the view
+    let away = t / (view_size() * 9.0);
+    let haze = 1.0 - 1.0 / (1.0 + pow(away * 0.35, 1.3) * material.haze);
+    let max_haze = 1.0 - 0.75 * smoothstep(0.2, 0.9, overview());
+    return mix(col, background(rd) * 1.6 + 0.004, min(haze, 0.93) * max_haze);
 }
 
-// Radius around the origin that contains the whole surface. Once r^(power-1) > 2, adding the
-// sample point can no longer shrink the orbit, so everything further out escapes.
-// `margin` covers the hit threshold.
-fn bounding_radius(margin: f32) -> f32 {
-    // with very few iterations the estimate is still tiny well outside of it
-    if (material.julia.w > 0.5 || material.power <= 2.0 || material.mandel_iters < 3u) { return BAILOUT; }
-    return min(pow(2.0, 1.0 / (material.power - 1.0)) + margin, BAILOUT);
+// A surface counts as hit once it is closer than the size of a pixel at that distance,
+// so detail stays sharp when zooming in instead of being limited by a fixed threshold
+fn hit_threshold(t: f32, pixel: f32) -> f32 {
+    return max(t * pixel, MIN_THRESHOLD);
 }
 
-// Pseudo random value in [0, 1)
-fn hash(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(0.1031, 0.1030));
-    let r = q + dot(q, q.yx + 33.33);
-    return fract((r.x + r.y) * r.x);
+// Detail finer than the threshold can't change whether a ray hits
+fn max_derivative(threshold: f32) -> f32 {
+    return 0.7 / threshold;
 }
 
 // Moves a hit onto the threshold shell, so the surface does not depend on where the last
 // step happened to land. `last_step` is the step that went from outside to inside.
-fn refine_hit(ro: vec3<f32>, rd: vec3<f32>, t_hit: f32, last_step: f32, pixel: f32) -> vec3<f32> {
+fn refine_hit(rd: vec3<f32>, t_hit: f32, last_step: f32, pixel: f32) -> f32 {
     var t = t_hit;
     var step = last_step * 0.5;
-    var data = map_full(ro + rd * t);
-    for (var i = 0; i < 10; i++) {
-        let threshold = max(t * pixel, MIN_THRESHOLD);
-        if (data.x < threshold && data.x > threshold * 0.95) { break; }
-        t += select(-step, step, data.x > threshold);
+    for (var i = 0; i < 8; i++) {
+        let threshold = hit_threshold(t, pixel);
+        let dist = map(rd * t, 20.0 / threshold);
+        if (dist < threshold && dist > threshold * 0.95) { break; }
+        t += select(-step, step, dist > threshold);
         step *= 0.5;
-        data = map_full(ro + rd * t);
     }
-    return vec3<f32>(t, data.y, max(t * pixel, MIN_THRESHOLD));
+    return t;
 }
 
-// Background gradient with a halo around the fractal
-fn background(uv: vec2<f32>, rd: vec3<f32>, to_origin: vec3<f32>) -> vec3<f32> {
-    let bg = exp(uv.y - 2.0) * vec3<f32>(0.2, 0.4, 0.8) * material.background_glow_intensity;
-    let halo = clamp(dot(to_origin, rd), 0.0, 1.0);
-    return bg + vec3<f32>(0.02, 0.02, 0.08) * pow(halo, 17.0);
+fn shade_hit(rd: vec3<f32>, t: f32, pixel: f32) -> vec3<f32> {
+    let threshold = hit_threshold(t, pixel);
+    let hit = map_full(rd * t, max_derivative(threshold));
+    return shade(rd, t, hit.trap, hit.fine, threshold);
 }
 
-// ro is the ray origin in world space, to_origin the unit vector from ro towards the origin
-fn render_ray(uv: vec2<f32>, ro: vec3<f32>, to_origin: vec3<f32>, seed: vec2<f32>) -> vec3<f32> {
+fn render_ray(uv: vec2<f32>) -> vec3<f32> {
     let rd = rotate_vector_inverse(normalize(vec3<f32>(uv, FOCAL_LENGTH)), material.camera_rotation);
-
-    // A surface counts as hit once it is closer than the size of a pixel at that distance,
-    // so detail stays sharp when zooming in instead of being limited by a fixed threshold
     let pixel = 2.0 / (material.resolution.y * FOCAL_LENGTH * material.detail);
 
-    // Rays that miss the bounding sphere can't hit anything
-    let eye_dist = length(ro);
+    // Rays only need to be followed inside of the bounding sphere
+    let eye_dist = length(material.eye);
     let bound = bounding_radius(0.02 + 4.0 * pixel * eye_dist);
-    let b = dot(ro, rd);
-    let c = dot(ro, ro) - bound * bound;
-    let discriminant = b * b - c;
-    if (c > 0.0 && (b > 0.0 || discriminant < 0.0)) { return background(uv, rd, to_origin); }
+    let b = dot(material.eye, rd);
+    let discriminant = b * b - eye_dist * eye_dist + bound * bound;
+    if (discriminant < 0.0) { return background(rd); }
+    let end = min(sqrt(discriminant) - b, material.max_dist);
+    var t = max(0.0, -b - sqrt(discriminant));
 
-    let steps = material.ray_steps;
-    // From far away the SDF overestimates and would step past the surface, so start at the sphere
-    var t = select(0.0, -b - sqrt(max(discriminant, 0.0)), eye_dist > 2.0 * BAILOUT);
+    var overstep = OVERSTEP;
+    var last_dist = 0.0;
     var last_step = 0.0;
 
-    for (var i = 0u; i < steps; i++) {
-        let p = ro + rd * t;
+    for (var i = 0u; i < material.ray_steps && t < end; i++) {
+        let threshold = hit_threshold(t, pixel);
+        let dist = map(rd * t, max_derivative(threshold));
 
-        // Outside the bounding sphere, a ray moving away from the origin can never hit
-        if (dot(p, p) > bound * bound && dot(p, rd) > 0.0) { break; }
-
-        let dist = map(p);
-        let threshold = max(t * pixel, MIN_THRESHOLD);
-        if (dist < threshold) {
-            let hit = refine_hit(ro, rd, t, last_step, pixel); // .x = t, .y = trap, .z = threshold
-            return shade(ro + rd * hit.x, ro, hit.y, hit.x, hit.z, f32(i) / f32(steps));
+        // The surface may be in the gap between the free space around the last point and around
+        // this one, go back to where the last point's ends
+        if (overstep > 1.0 && last_step > last_dist + max(dist, 0.0)) {
+            t += last_dist - last_step;
+            last_step = last_dist;
+            overstep = 1.0;
+            continue;
         }
 
-        // Stop half a threshold short, and vary the step slightly per pixel so the step
-        // count based shading doesn't form bands
-        let jitter = 1.0 - 0.1 * hash(seed + f32(i));
-        last_step = (dist - 0.5 * threshold) * material.step_factor * jitter;
+        if (dist < threshold) { return shade_hit(rd, refine_hit(rd, t, last_step, pixel), pixel); }
+
+        // Stop half a threshold short
+        last_dist = (dist - 0.5 * threshold) * material.step_factor;
+        last_step = last_dist * overstep;
         t += last_step;
-        if (t > material.max_dist) { break; }
     }
 
-    return background(uv, rd, to_origin);
+    // Rays that skim along the surface can run out of steps right next to it
+    if (t < end && last_dist < 30.0 * hit_threshold(t, pixel)) { return shade_hit(rd, t, pixel); }
+    return background(rd);
 }
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let aspect = material.resolution.x / material.resolution.y;
-
-    // camera setup is the same for every sample, so do it once
-    let ro = material.camera_position
-        + rotate_vector_inverse(vec3<f32>(0.0, 0.0, -material.camera_zoom), material.camera_rotation);
-    let to_origin = normalize(-ro);
 
     var col: vec3<f32>;
     if (material.supersampling > 0u) {
@@ -341,15 +382,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         for (var i = 0; i < 4; i++) {
             var uv = (in.uv + offsets[i]) * 2.0 - 1.0;
             uv.x *= aspect;
-            total += render_ray(uv, ro, to_origin, in.clip_position.xy + f32(i) * 0.25);
+            total += render_ray(uv);
         }
         col = total * 0.25;
     } else {
         var uv = in.uv * 2.0 - 1.0;
         uv.x *= aspect;
-        col = render_ray(uv, ro, to_origin, in.clip_position.xy);
+        col = render_ray(uv);
     }
 
-    // Gamma correction
-    return vec4<f32>(pow(col, vec3<f32>(0.5545)), 1.0); // approx 1/2.2 + 0.1
+    // Linear color, the sRGB render target applies the gamma correction
+    return vec4<f32>(max(col, vec3<f32>(0.0)), 1.0);
 }

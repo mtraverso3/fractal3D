@@ -143,7 +143,10 @@ pub fn fit_to_window(
         quad.scale = scale;
     }
 
-    fractal.edit(&mut materials, |mat| mat.resolution = size);
+    fractal.edit(&mut materials, |mat| {
+        // rays are cast per physical pixel, which matters for the hit threshold
+        mat.resolution = window.physical_size().as_vec2();
+    });
 }
 
 /// Handles keyboard input for controlling camera movement and rotation.
