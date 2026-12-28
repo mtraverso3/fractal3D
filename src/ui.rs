@@ -1,14 +1,7 @@
 use crate::controls::SimSettings;
-use crate::material::{FractalMaterial, MandelbulbMaterial};
+use crate::material::{FractalMaterial, MandelbulbMaterial, PALETTES};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
-
-/// Palette ids as understood by the shader, with their display names
-const PALETTES: [(u32, &str); 3] = [
-    (0, "Standard"),
-    (1, "Fire (Red/Yellow)"),
-    (2, "Neon (Purple/Green)"),
-];
 
 pub fn ui_controls(
     mut contexts: EguiContexts,
@@ -82,13 +75,13 @@ fn settings_panel(ui: &mut egui::Ui, mat: &mut MandelbulbMaterial, settings: &mu
         ui.label("Color Palette");
         let selected = PALETTES
             .iter()
-            .find(|(id, _)| *id == mat.palette_id)
-            .map_or("Unknown", |(_, name)| *name);
+            .find(|(_, palette)| *palette == mat.palette)
+            .map_or("Custom", |(name, _)| *name);
         egui::ComboBox::from_id_salt("palette_combo")
             .selected_text(selected)
             .show_ui(ui, |ui| {
-                for (id, name) in PALETTES {
-                    ui.selectable_value(&mut mat.palette_id, id, name);
+                for (name, palette) in PALETTES {
+                    ui.selectable_value(&mut mat.palette, palette, name);
                 }
             });
     });
@@ -105,8 +98,13 @@ fn settings_panel(ui: &mut egui::Ui, mat: &mut MandelbulbMaterial, settings: &mu
 
     ui.separator();
     ui.heading("Lighting");
-    ui.add(egui::Slider::new(&mut mat.light_pos_x, -10.0..=10.0).text("Light X"));
-    ui.add(egui::Slider::new(&mut mat.light_pos_y, -10.0..=10.0).text("Light Y"));
+    let mut light_angle = mat.light_angle.to_degrees();
+    if ui
+        .add(egui::Slider::new(&mut light_angle, 0.0..=360.0).text("Light Angle"))
+        .changed()
+    {
+        mat.light_angle = light_angle.to_radians();
+    }
     ui.add(
         egui::Slider::new(&mut mat.ao_strength, 0.0..=5.0)
             .text("Ambient Occlusion")
@@ -118,8 +116,8 @@ fn settings_panel(ui: &mut egui::Ui, mat: &mut MandelbulbMaterial, settings: &mu
             .step_by(0.01),
     );
     ui.add(
-        egui::Slider::new(&mut mat.fog_density, 0.0..=1.0)
-            .text("Fog Density")
+        egui::Slider::new(&mut mat.haze, 0.0..=3.0)
+            .text("Haze")
             .step_by(0.01),
     );
 

@@ -70,7 +70,7 @@ fn setup(
     // would only add render target memory and a resolve pass without changing any pixel
     commands.spawn((Camera2d, Msaa::Off));
 
-    let material = materials.add(MandelbulbMaterial::new(window.size()));
+    let material = materials.add(MandelbulbMaterial::new(window.physical_size().as_vec2()));
     commands.insert_resource(FractalMaterial(material.clone()));
 
     commands.spawn((
