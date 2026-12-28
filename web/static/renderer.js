@@ -1,34 +1,78 @@
-const VERTEX = `#version 300 es
+import { createPace } from './pace.js';
+
+const SCENE_VERTEX = `#version 300 es
 uniform vec3 center;
+uniform vec2 shift;
 smooth out vec2 _vs2fs_location2;
 void main() {
     vec2 position = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
-    vec2 uv = (position - center.xy) / center.z + 0.5;
+    vec2 uv = (position + shift - center.xy) / center.z + 0.5;
     _vs2fs_location2 = vec2(uv.x, 1.0 - uv.y);
     gl_Position = vec4(position * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-// Bevy's window converts the shader's output to sRGB, a canvas doesn't
-const TO_SRGB = `
+// Colors past white would leave jagged edges around highlights when averaging
+const CLAMPED = `
 void main() {
     draw_fragment();
-    vec3 color = clamp(_fs2p_location0.rgb, 0.0, 1.0);
-    vec3 curved = 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055;
-    _fs2p_location0 = vec4(mix(curved, 12.92 * color, lessThan(color, vec3(0.0031308))), 1.0);
+    _fs2p_location0 = clamp(_fs2p_location0, 0.0, 1.0);
 }`;
+
+const SHOW_VERTEX = `#version 300 es
+out vec2 position;
+void main() {
+    position = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
+    gl_Position = vec4(position * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// The scene has linear colors, a canvas takes sRGB
+const SHOW_FRAGMENT = `#version 300 es
+precision highp float;
+uniform sampler2D image;
+uniform vec2 used;
+in vec2 position;
+out vec4 result;
+void main() {
+    vec2 halfPixel = 0.5 / vec2(textureSize(image, 0));
+    vec3 color = texture(image, min(position * used, used - halfPixel)).rgb;
+    vec3 curved = 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055;
+    result = vec4(mix(curved, 12.92 * color, lessThan(color, vec3(0.0031308))), 1.0);
+}`;
+
+const TILE = 128;
+const SAMPLES = 16;
+// Slow and quick frames while refining, between them the amount of work stays the same
+const SLOW_MS = 30;
+const QUICK_MS = 20;
+
+// Offsets within a pixel that cover it evenly, however many are used
+const sampleShift = (i) => (i ? [(i * 0.7548777) % 1 - 0.5, (i * 0.5698403) % 1 - 0.5] : [0, 0]);
 
 /**
  * Draws a shader of `assets/shaders`, translated to GLSL by the build, on `canvas`. Knows nothing
  * about the object: settings go to the uniforms of the same names.
+ *
+ * Moving views are drawn as large as the device manages without getting jerky. Still ones are then
+ * redrawn at full size, a few tiles per frame, and averaged over slightly shifted pixels.
  */
 export class Renderer {
     #canvas;
     #source;
     #gl;
-    #program;
-    #center;
+    #scene;
+    #show;
     #block;
     #fields;
+    // Images of the scene: one for moving views, using only part of it, and one for still ones
+    #rough;
+    #fine;
+    #pace = createPace();
+    #movedAt = 0;
+    #samples = SAMPLES;
+    #sample = 0;
+    #tiles = [];
+    #refinedAt = 0;
+    #pixelsPerFrame = 0;
 
     constructor(canvas, source) {
         this.#canvas = canvas;
@@ -37,41 +81,55 @@ export class Renderer {
         if (!this.#gl) throw new Error('WebGL2 is not available');
     }
 
-    /** Compiles the shader, also needed again after the browser took the context away. */
+    /** Compiles the shaders, also needed again after the browser took the context away. */
     async compile() {
         const gl = this.#gl;
-        const program = gl.createProgram();
-        const fragment = `${this.#source.replace('void main()', 'void draw_fragment()')}${TO_SRGB}`;
-        const shaders = [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragment]].map(([type, source]) => {
-            const shader = gl.createShader(type);
-            gl.shaderSource(shader, source);
-            gl.compileShader(shader);
-            gl.attachShader(program, shader);
-            return shader;
+        const scene = `${this.#source.replace('void main()', 'void draw_fragment()')}${CLAMPED}`;
+        const programs = [[SCENE_VERTEX, scene], [SHOW_VERTEX, SHOW_FRAGMENT]].map((sources) => {
+            const program = gl.createProgram();
+            const shaders = sources.map((source, i) => {
+                const shader = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
+                gl.shaderSource(shader, source);
+                gl.compileShader(shader);
+                gl.attachShader(program, shader);
+                return shader;
+            });
+            gl.linkProgram(program);
+            return { program, shaders };
         });
-        gl.linkProgram(program);
 
         // Compiling can take a while, so let the page go on where the browser can tell when it's done
         const parallel = gl.getExtension('KHR_parallel_shader_compile');
-        while (parallel && !gl.isContextLost()
-            && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+        const isDone = ({ program }) => gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR);
+        while (parallel && !gl.isContextLost() && !programs.every(isDone)) {
             await new Promise((resolve) => { setTimeout(resolve, 10); });
         }
         if (gl.isContextLost()) return;
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-            const logs = shaders.map((shader) => gl.getShaderInfoLog(shader));
-            throw new Error([gl.getProgramInfoLog(program), ...logs].filter(Boolean).join('\n'));
+        for (const { program, shaders } of programs) {
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                const logs = shaders.map((shader) => gl.getShaderInfoLog(shader));
+                throw new Error([gl.getProgramInfoLog(program), ...logs].filter(Boolean).join('\n'));
+            }
         }
 
-        this.#program = program;
-        this.#center = gl.getUniformLocation(program, 'center');
+        const [scenePass, showPass] = programs.map(({ program }) => ({
+            program,
+            uniform: (name) => gl.getUniformLocation(program, name),
+        }));
+        this.#scene = {
+            program: scenePass.program, center: scenePass.uniform('center'), shift: scenePass.uniform('shift'),
+        };
+        this.#show = { program: showPass.program, used: showPass.uniform('used') };
         this.#findFields();
+        this.#rough = this.#createImage();
+        this.#fine = this.#createImage();
+        this.#tiles = [];
     }
 
     // Where each field of the shader's settings is in its uniform buffer
     #findFields() {
         const gl = this.#gl;
-        const program = this.#program;
+        const { program } = this.#scene;
         const size = gl.getActiveUniformBlockParameter(program, 0, gl.UNIFORM_BLOCK_DATA_SIZE);
         const indices = [...gl.getActiveUniformBlockParameter(program, 0, gl.UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES)];
         const offsets = gl.getActiveUniforms(program, indices, gl.UNIFORM_OFFSET);
@@ -86,42 +144,160 @@ export class Renderer {
         gl.uniformBlockBinding(program, 0, 0);
     }
 
-    #resize() {
+    #createImage() {
+        const gl = this.#gl;
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        for (const [name, value] of [
+            [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+            [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+        ]) gl.texParameteri(gl.TEXTURE_2D, name, value);
+        const framebuffer = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        return { texture, framebuffer, width: 0, height: 0 };
+    }
+
+    #resizeImage(image, width, height) {
+        if (image.width === width && image.height === height) return;
+        const gl = this.#gl;
+        const hasFloats = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
+        const [format, type] = hasFloats ? [gl.RGBA16F, gl.HALF_FLOAT] : [gl.SRGB8_ALPHA8, gl.UNSIGNED_BYTE];
+        gl.bindTexture(gl.TEXTURE_2D, image.texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, format, width, height, 0, gl.RGBA, type, null);
+        Object.assign(image, { width, height });
+    }
+
+    // Makes everything fit the window, and returns the size of a finished picture
+    #resize(quality) {
         const { clientWidth, clientHeight } = this.#canvas;
-        const width = Math.max(1, Math.round(clientWidth * devicePixelRatio));
-        const height = Math.max(1, Math.round(clientHeight * devicePixelRatio));
+        const [width, height] = [clientWidth, clientHeight]
+            .map((length) => Math.max(1, Math.round(length * devicePixelRatio)));
         // Setting the size clears the canvas, even if it stays the same
         if (this.#canvas.width !== width) this.#canvas.width = width;
         if (this.#canvas.height !== height) this.#canvas.height = height;
-        return [width, height];
+        const size = [width, height].map((length) => Math.max(1, Math.round(length * Math.min(quality, 1))));
+        this.#resizeImage(this.#rough, ...size);
+        this.#resizeImage(this.#fine, ...size);
+        return size;
     }
 
-    /**
-     * Draws the view of `camera`: its `eye`, `rotation` and `center`, where the middle of the view
-     * is as shares of the canvas from its bottom left, and its scale.
-     */
-    draw({ eye, rotation, center = [0.5, 0.5, 1], ...view }, settings) {
+    #setUniforms(center, values) {
         const gl = this.#gl;
-        if (gl.isContextLost()) return;
-        const [width, height] = this.#resize();
-        const values = {
-            ...view,
-            ...settings,
-            resolution: [width, height],
-            // The desktop app turns around a point at a distance, here the eye is anywhere
-            camera_position: eye,
-            camera_zoom: 0,
-            camera_rotation: rotation,
-        };
         for (const [name, field] of this.#fields) {
             const value = values[name];
             if (value === undefined) throw new Error(`Nothing sets the uniform ${name}`);
             field.set(typeof value === 'number' ? [value] : value);
         }
-        gl.viewport(0, 0, width, height);
-        gl.useProgram(this.#program);
-        gl.uniform3fv(this.#center, center);
+        gl.useProgram(this.#scene.program);
+        gl.uniform3fv(this.#scene.center, center);
         gl.bufferData(gl.UNIFORM_BUFFER, this.#block, gl.DYNAMIC_DRAW);
+    }
+
+    #drawScene(image, width, height, shift) {
+        const gl = this.#gl;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, image.framebuffer);
+        gl.viewport(0, 0, width, height);
+        gl.useProgram(this.#scene.program);
+        gl.uniform2f(this.#scene.shift, shift[0] / width, shift[1] / height);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    // Puts an image on the canvas, of which the scene covers `width` by `height` pixels
+    #present(image, width, height) {
+        const gl = this.#gl;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, this.#canvas.width, this.#canvas.height);
+        gl.useProgram(this.#show.program);
+        gl.bindTexture(gl.TEXTURE_2D, image.texture);
+        gl.uniform2f(this.#show.used, width / image.width, height / image.height);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    /**
+     * Draws the view of `camera`: its `eye`, `rotation`, `distance` to the surface, and `center`,
+     * where the middle of the view is as shares of the canvas from its bottom left, and its scale. Unless `isMoving`, `refine`
+     * then finishes the picture.
+     */
+    draw({ rotation, distance, center = [0.5, 0.5, 1], ...view }, { quality = 1, ...settings }, isMoving) {
+        const gl = this.#gl;
+        if (gl.isContextLost()) return;
+        const now = performance.now();
+        if (isMoving && this.#movedAt) this.#pace.frame(now - this.#movedAt);
+        this.#movedAt = isMoving ? now : 0;
+
+        const size = this.#resize(quality);
+        this.#setUniforms(center, {
+            ...view,
+            ...settings,
+            // Always that of the finished picture, so sizes in between show the same details
+            resolution: size.map((length) => length * center[2]),
+            camera_rotation: rotation,
+            surface_distance: distance,
+        });
+        const [width, height] = size.map((length) => Math.max(1, Math.round(length * this.#pace.share)));
+        this.#drawScene(this.#rough, width, height, [0, 0]);
+        this.#present(this.#rough, width, height);
+        this.#tiles = [];
+        this.#sample = 0;
+        if (isMoving) return;
+
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.#rough.framebuffer);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.#fine.framebuffer);
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, ...size, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+        // At full size, this already is the first sample
+        if (this.#pace.share === 1) this.#sample = 1;
+        this.#samples = Math.round(SAMPLES * quality ** 2);
+        this.#pixelsPerFrame = width * height;
+        this.#refinedAt = 0;
+        this.#startSample(center);
+    }
+
+    // Lists the tiles of a sample, those closest to the middle of the view last
+    #startSample([x, y] = [0.5, 0.5]) {
+        if (this.#sample >= this.#samples) return;
+        const { width, height } = this.#fine;
+        for (let top = 0; top < height; top += TILE) {
+            for (let left = 0; left < width; left += TILE) this.#tiles.push([left, top]);
+        }
+        const distance = ([left, top]) => Math.hypot(left + TILE / 2 - x * width, top + TILE / 2 - y * height);
+        this.#tiles.sort((a, b) => distance(b) - distance(a));
+    }
+
+    /** Whether the last view drawn can still get better. */
+    get isRefining() {
+        return this.#tiles.length > 0;
+    }
+
+    /** Works on the finished picture for about a frame, and shows how far it is. */
+    refine() {
+        const gl = this.#gl;
+        if (gl.isContextLost() || !this.isRefining) return;
+        const now = performance.now();
+        const waited = this.#refinedAt ? now - this.#refinedAt : QUICK_MS;
+        this.#refinedAt = now;
+        if (waited > SLOW_MS) this.#pixelsPerFrame *= 0.6;
+        else if (waited < QUICK_MS) this.#pixelsPerFrame *= 1.3;
+        const { width, height } = this.#fine;
+        this.#pixelsPerFrame = Math.min(Math.max(this.#pixelsPerFrame, TILE ** 2), width * height);
+
+        gl.enable(gl.SCISSOR_TEST);
+        if (this.#sample) {
+            gl.enable(gl.BLEND);
+            gl.blendColor(0, 0, 0, 1 / (this.#sample + 1));
+            gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+        }
+        for (let pixels = this.#pixelsPerFrame; pixels > 0 && this.#tiles.length; pixels -= TILE ** 2) {
+            gl.scissor(...this.#tiles.pop(), TILE, TILE);
+            this.#drawScene(this.#fine, width, height, sampleShift(this.#sample));
+        }
+        gl.disable(gl.BLEND);
+        gl.disable(gl.SCISSOR_TEST);
+        this.#present(this.#fine, width, height);
+
+        if (!this.#tiles.length) {
+            this.#sample++;
+            this.#startSample();
+        }
     }
 }

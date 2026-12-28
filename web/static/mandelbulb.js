@@ -4,14 +4,10 @@ const BAILOUT = 2;
 // Uniforms of the shader that the menu has no control for
 const SHADER_DEFAULTS = {
     ray_steps: 220,
-    mandel_iters: 10,
+    mandel_iters: 40,
     max_dist: 20,
     detail: 1,
     step_factor: 1,
-    palette_id: 0,
-    light_pos_x: 8,
-    light_pos_y: 10,
-    fog_density: 0.05,
     supersampling: 0,
 };
 const MAX_ITERATIONS = 60;
