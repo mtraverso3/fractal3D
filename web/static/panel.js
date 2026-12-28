@@ -117,11 +117,12 @@ export function setupPanel(objects, camera, { changed, load, thumbnail, sizes, t
 
     // The slider and what it is called, which depend on the object
     function updateControl() {
-        const { name, range, step } = object.control;
+        const { name, rangeAt, step } = object.control;
+        document.title = object.name;
         $('object-name').textContent = object.name;
         $('parameter-name').textContent = name;
         $('sweep').textContent = `Sweep ${name.toLowerCase()}`;
-        [$('parameter').min, $('parameter').max] = range;
+        [$('parameter').min, $('parameter').max] = rangeAt(object.parameter);
         $('parameter').step = step;
     }
 
@@ -215,7 +216,8 @@ export function setupPanel(objects, camera, { changed, load, thumbnail, sizes, t
     function goTo(name) {
         const next = objects.find(({ shapes, places }) => name in shapes || name in places);
         whenLoaded(next, name, () => {
-            const isNew = setShape(next, next.shapes[name] ?? next.shapes[firstShape(next)]);
+            const shape = next.shapes[name] ?? next.places[name][3] ?? next.shapes[firstShape(next)];
+            const isNew = setShape(next, shape);
             const place = name in next.shapes ? startPlace() : placeFrom(next.places[name]);
             location = name;
             camera.flyTo(place, { instantly: isNew || calmMotion.matches });
@@ -254,9 +256,10 @@ export function setupPanel(objects, camera, { changed, load, thumbnail, sizes, t
         const next = shown && objects.find(({ shader }) => shader === shown.kind);
         if (!next) return false;
         const { settings, aspect } = shown;
-        const { shapes, control: { range } } = next;
-        const { julia } = settings;
-        const parameter = clamp(settings[settingName(next)] ?? shapes[firstShape(next)].parameter, ...range);
+        const { shapes, control: { rangeAt } } = next;
+        const { julia = null } = settings;
+        const wanted = settings[settingName(next)] ?? shapes[firstShape(next)].parameter;
+        const parameter = clamp(wanted, ...rangeAt(wanted));
         const names = Object.keys(shapes).filter((name) => String(shapes[name].julia ?? null) === String(julia));
         const name = names.find((shape) => shapes[shape].parameter === parameter) ?? names[0] ?? firstShape(next);
 
@@ -367,8 +370,8 @@ export function setupPanel(objects, camera, { changed, load, thumbnail, sizes, t
         setParameter(Number(event.target.value));
     })());
     $('sweep').addEventListener('click', act(() => {
-        const [low, high] = object.control.range.map(Math.log);
-        const share = clamp((Math.log(object.parameter) - low) / (high - low), 0, 1);
+        const [low, high] = object.control.rangeAt(object.parameter);
+        const share = clamp(Math.log(object.parameter / low) / Math.log(high / low), 0, 1);
         sweep = sweep === null ? Math.acos(1 - 2 * share) : null;
     }));
     $('auto-turn').addEventListener('click', act(() => {
@@ -453,7 +456,7 @@ export function setupPanel(objects, camera, { changed, load, thumbnail, sizes, t
             if (sweep === null) return false;
             sweep += SWEEP_SPEED * seconds;
             // The same factor per step, as the lower values change the shape more
-            const [low, high] = object.control.range;
+            const [low, high] = object.control.rangeAt(object.parameter);
             setParameter(low * (high / low) ** ((1 - Math.cos(sweep)) / 2));
             updateParameter();
             return true;

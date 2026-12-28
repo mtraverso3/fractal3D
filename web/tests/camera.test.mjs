@@ -32,7 +32,8 @@ function setup(object, shape = Object.keys(object.shapes)[0]) {
 for (const object of OBJECTS) {
     test(`${object.name}: flights arrive without passing through the surface or turning suddenly`, () => {
         const { camera, run } = setup(object);
-        const places = [...Object.values(object.places).map(placeFrom), findPlace(object), camera.startPlace(1)];
+        const onFirstShape = Object.values(object.places).filter(([, , , shape]) => !shape);
+        const places = [...onFirstShape.map(placeFrom), findPlace(object), camera.startPlace(1)];
         for (const place of places) {
             camera.flyTo(place);
             let { forward } = camera.place;
@@ -88,7 +89,9 @@ for (const object of OBJECTS) {
 
     test(`${object.name}: dragging near the surface follows it`, () => {
         const { camera } = setup(object);
+        const [first] = Object.values(object.shapes);
         for (const [name, place] of Object.entries(object.places)) {
+            Object.assign(object, place[3] ?? first);
             camera.flyTo(placeFrom(place), { instantly: true });
             const { eye } = camera.place;
             const height = object.distance(eye);
@@ -118,7 +121,7 @@ for (const object of OBJECTS) {
         camera.flyTo(camera.startPlace(1), { instantly: true });
         const far = length(camera.place.eye);
         camera.startTurning();
-        const [low, high] = object.control.range;
+        const [low, high] = object.control.rangeAt(object.parameter);
         for (const share of [0.8, 1, 0.6, 0.4, 0.2, 0.1, 0]) {
             object.parameter = low * (high / low) ** share;
             camera.objectChanged();

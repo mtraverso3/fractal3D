@@ -189,8 +189,11 @@ export function createCamera(object) {
     }
 
     function blend(a, b, share) {
-        const direction = mix(a.forward, b.forward, share);
-        return length(direction) < 0.05 ? b : axes(direction, mix(a.up, b.up, share));
+        const across = cross(a.forward, b.forward);
+        // Turning around goes over the side
+        const axis = length(across) < 1e-6 ? a.up : normalized(across);
+        const direction = turned(a.forward, axis, angleBetween(a.forward, b.forward) * share);
+        return axes(direction, mix(a.up, b.up, share));
     }
 
     const inwards = (point) => axes(scaled(point, -1), up);

@@ -1,6 +1,7 @@
 # fractal3D
 
 A simple real-time ray-marched Mandelbulb fractal renderer using Rust and gpu fragment shaders.
+The web version also has the Mandelbox.
 
 ## Requirements
 

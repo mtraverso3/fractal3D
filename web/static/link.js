@@ -6,6 +6,7 @@ import { axes } from './surface.js';
 // show the first.
 const KINDS = {
     mandelbulb: { power: 1, julia: 3 },
+    mandelbox: { scale: 1 },
 };
 const FIRST_KIND = Object.keys(KINDS)[0];
 
