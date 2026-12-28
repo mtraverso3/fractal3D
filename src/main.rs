@@ -46,11 +46,6 @@ fn main() {
 fn primary_window() -> Window {
     Window {
         title: "fractal3D".into(),
-        // On the web, render into the page's `<canvas id="bevy">` and keep it sized to its parent
-        #[cfg(target_arch = "wasm32")]
-        canvas: Some("#bevy".into()),
-        #[cfg(target_arch = "wasm32")]
-        fit_canvas_to_parent: true,
         ..default()
     }
 }

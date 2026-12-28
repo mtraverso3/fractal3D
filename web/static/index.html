@@ -1,3 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Mandelbulb</title>
+    <meta name="description" content="A real-time ray-marched Mandelbulb. Fly down to its surface, right in your browser.">
+    <meta property="og:title" content="Mandelbulb">
+    <meta property="og:description" content="A real-time ray-marched Mandelbulb. Fly down to its surface, right in your browser.">
+    <meta property="og:url" content="https://fractal.mtraverso.net/">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="https://fractal.mtraverso.net/og.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="stylesheet" href="style.css">
+    <link rel="modulepreload" href="main.js">
+    <link rel="modulepreload" href="camera.js">
+    <link rel="modulepreload" href="input.js">
+    <link rel="modulepreload" href="mandelbulb.js">
+    <link rel="modulepreload" href="panel.js">
+    <link rel="modulepreload" href="places.js">
+    <link rel="modulepreload" href="renderer.js">
+    <link rel="modulepreload" href="surface.js">
+    <link rel="modulepreload" href="vector.js">
+    <link rel="preload" href="mandelbulb.frag" as="fetch" crossorigin>
+</head>
+<body>
+    <canvas id="view" aria-label="Mandelbulb view"></canvas>
+    <p id="loading">Loading…</p>
+
     <aside id="panel">
         <header>
             <h1>Mandelbulb</h1>
@@ -114,3 +145,12 @@
             </details>
         </div>
     </aside>
+
+    <div class="links">
+        <a href="https://github.com/mtraverso3/fractal3D" target="_blank">Source Code</a>
+        <a href="https://mtraverso.net" target="_blank">mtraverso.net</a>
+    </div>
+    <div id="error" role="alert" hidden></div>
+    <script type="module" src="main.js"></script>
+</body>
+</html>

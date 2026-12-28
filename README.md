@@ -13,8 +13,17 @@ A simple real-time ray-marched Mandelbulb fractal renderer using Rust and gpu fr
 2. Build and run (development): `cargo run`
 3. Build and run (optimized, recommended): `cargo run --release`
 
+## Web version
+
+The page at [fractal.mtraverso.net](https://fractal.mtraverso.net) uses the same shader with WebGL2 and plain JavaScript.
+
+1. Install naga, which translates the shader: `cargo install naga-cli`
+2. Build into `dist/`: `bash web/build.sh`
+3. Serve `dist/` with any static file server, for example `python3 -m http.server -d dist`
+
 ## Notable files
 - `src/main.rs` — shader setup/bootstrap code
+- `web/static/` — web page
 - `assets/shaders/mandelbulb.wgsl` — shader fragment code
 - `example/` — example outputs
 

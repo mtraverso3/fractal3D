@@ -1,0 +1,85 @@
+import { createCamera } from './camera.js';
+import { setupInput } from './input.js';
+import { createMandelbulb } from './mandelbulb.js';
+import { setupPanel, viewCenter } from './panel.js';
+import { Renderer } from './renderer.js';
+
+const NO_WEBGL = 'This page needs WebGL2, which this browser doesn’t support or has turned off.';
+const FAILED = 'Something went wrong while loading. Try reloading the page.';
+// Longer steps, like after switching back to the tab, would make the view jump
+const LONGEST_STEP = 0.05;
+
+const canvas = document.getElementById('view');
+
+function fail(error) {
+    console.error(error);
+    document.getElementById('loading').hidden = true;
+    const box = document.getElementById('error');
+    box.textContent = canvas.getContext('webgl2') ? FAILED : NO_WEBGL;
+    box.hidden = false;
+}
+
+async function loadShader(name) {
+    const response = await fetch(new URL(`${name}.frag`, import.meta.url));
+    if (!response.ok) throw new Error(`Loading ${name}.frag failed: ${response.status}`);
+    return response.text();
+}
+
+async function start() {
+    const object = createMandelbulb();
+    const camera = createCamera(object);
+
+    let renderer = null;
+    let frame = 0;
+    let last = 0;
+    let isChanged = true;
+    let wasMoving = false;
+
+    // Asks for one frame. Only movement asks for the next, so a still view costs nothing.
+    const requestFrame = () => {
+        if (renderer && !frame) frame = requestAnimationFrame(draw);
+    };
+    const changed = () => {
+        isChanged = true;
+        requestFrame();
+    };
+
+    const panel = setupPanel(object, camera, changed);
+    const { toggleAutoZoom, findPlace, reset, wandered, showAround } = panel;
+    const input = setupInput(canvas, camera, {
+        center: viewCenter, changed, toggleAutoZoom, findPlace, reset, wandered,
+    });
+
+    function draw(now) {
+        frame = 0;
+        const seconds = last ? Math.min((now - last) / 1000, LONGEST_STEP) : 0;
+        // Every one has to move on, so no short circuits
+        const isMoving = [input, camera, panel].map((part) => part.step(seconds)).some(Boolean);
+        last = isMoving ? now : 0;
+        if (!isMoving && !wasMoving && !isChanged) return;
+        isChanged = false;
+        wasMoving = isMoving;
+        panel.follow(isMoving);
+        renderer.draw({ ...camera.view, center: viewCenter() }, object.uniforms(panel.settings));
+        if (isMoving) requestFrame();
+    }
+
+    const created = new Renderer(canvas, await loadShader(object.shader));
+    canvas.addEventListener('webglcontextlost', (event) => {
+        event.preventDefault();
+        renderer = null;
+    });
+    const compile = async () => {
+        await created.compile();
+        renderer = created;
+        changed();
+    };
+    canvas.addEventListener('webglcontextrestored', () => compile().catch(fail));
+    addEventListener('resize', changed);
+
+    await compile();
+    document.getElementById('loading').hidden = true;
+    setTimeout(showAround, 900);
+}
+
+start().catch(fail);

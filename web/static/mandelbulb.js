@@ -1,6 +1,19 @@
 import { add, length } from './vector.js';
 
 const BAILOUT = 2;
+// Uniforms of the shader that the menu has no control for
+const SHADER_DEFAULTS = {
+    ray_steps: 220,
+    mandel_iters: 10,
+    max_dist: 20,
+    detail: 1,
+    step_factor: 1,
+    palette_id: 0,
+    light_pos_x: 8,
+    light_pos_y: 10,
+    fog_density: 0.05,
+    supersampling: 0,
+};
 const MAX_ITERATIONS = 60;
 // Beyond this growth, a point is closer to the surface than 64 bits can tell
 const MAX_GROWTH = 1e15;
@@ -40,6 +53,8 @@ function raised([x, y, z], power) {
 /** The Mandelbulb and its Julia shapes, as what the camera flies around. */
 export function createMandelbulb() {
     return {
+        // Name of the file in assets/shaders
+        shader: 'mandelbulb',
         power: 8,
         // The constant of a Julia shape, or null
         julia: null,
@@ -67,6 +82,15 @@ export function createMandelbulb() {
                 z = add(raised(z, power), constant);
             }
             return 0;
+        },
+
+        /** What the shader needs to draw it with the menu's `settings`. */
+        uniforms(settings) {
+            return {
+                ...SHADER_DEFAULTS,
+                ...settings,
+                julia: settings.julia ? [...settings.julia, 1] : [0, 0, 0, 0],
+            };
         },
     };
 }
