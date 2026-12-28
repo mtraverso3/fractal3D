@@ -93,6 +93,9 @@ pub struct MandelbulbMaterial {
     /// Estimated distance from `eye` to the surface, derived from the camera by `update_view`
     #[uniform(0)]
     surface_distance: f32,
+    /// About how much of the surface is in view, derived from `surface_distance`
+    #[uniform(0)]
+    view_size: f32,
     /// Distance of the eye from `camera_position`, the point it turns around
     pub camera_zoom: f32,
     pub camera_position: Vec3,
@@ -136,6 +139,7 @@ impl MandelbulbMaterial {
             step_factor: 1.0,
             eye: Vec3::ZERO,
             surface_distance: 0.0,
+            view_size: 0.0,
             camera_zoom: 2.5,
             camera_position: Vec3::ZERO,
             camera_rotation: Vec4::from(Quat::IDENTITY),
@@ -158,6 +162,7 @@ impl MandelbulbMaterial {
     fn update_view(&mut self) {
         self.eye = self.eye();
         self.surface_distance = self.distance(self.eye);
+        self.view_size = (2.5 * self.surface_distance).clamp(1e-6, 1.5);
     }
 
     pub fn rotation(&self) -> Quat {

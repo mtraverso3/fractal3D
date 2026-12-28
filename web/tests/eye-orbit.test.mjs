@@ -23,8 +23,7 @@ for (const [power, julia] of [[8, null], [3, null], [7.35, null], [8, [0, 0.55, 
             const t = hit(mandelbulb, far, scaled(outwards, -1), 1e-9);
             return t !== null && scaled(outwards, 1.5 - t + 2e-7);
         }).filter((point) => point && mandelbulb.distance(point) > 0);
-        const distance = mandelbulb.distance(eye);
-        const { eye_steps: steps, eye_step_count: count } = mandelbulb.closeUpUniforms({ eye, distance });
+        const { eye_steps: steps, eye_step_count: count } = mandelbulb.closeUpUniforms({ eye, size: 1e-6 });
         assert.ok(count > 5);
 
         let checked = 0;
