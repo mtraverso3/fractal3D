@@ -40,11 +40,14 @@ const TAU: f32 = 6.28318;
 const FOCAL_LENGTH: f32 = 1.5;
 // Keeps the hit threshold above f32 precision right in front of the camera
 const MIN_THRESHOLD: f32 = 1e-6;
-// Rays step this much further than the distance estimate and go back when that was too far
+// The estimate is about half of the real distance or less, see `Sample.reach`
+const REACH: f32 = 1.4;
+// Rays step this much further than that and go back when it was too far
 const OVERSTEP: f32 = 1.4;
 
 struct Sample {
     dist: f32,      // estimated distance to the surface
+    reach: f32,     // how many times `dist` a ray can go without passing through the surface
     trap: f32,      // colors the overall shape
     fine: f32,      // colors only the folds about the size of the view
 };
@@ -53,6 +56,18 @@ struct Sample {
 // https://iquilezles.org/articles/palettes/
 fn palette(t: f32) -> vec3<f32> {
     return material.palette_a + material.palette_b * cos(TAU * (material.palette_c * t + material.palette_d));
+}
+
+// `dr` assumes that an iteration stretches space equally in all directions. It stretches it around
+// the z axis by `sin(power * theta) / sin(theta)` times as much, often far more near the poles, and
+// rays would jump through thin folds there. `stretch` is the product of the mean squares of that
+// over the three directions. The surface itself still follows `dr` alone.
+fn mean_stretch(around: f32) -> f32 {
+    return (2.0 + around * around) / 3.0;
+}
+
+fn reach(stretch: f32) -> f32 {
+    return REACH * clamp(pow(min(stretch, 1e30), -0.35), 0.01, 1.0);
 }
 
 fn complex_square(a: vec2<f32>) -> vec2<f32> {
@@ -80,6 +95,7 @@ fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
     var z = p;
     var dr = 1.0;
     var r = 0.0;
+    var stretch = 1.0;
     var traps = Traps(1e20, 1e20);
 
     for (var i = 0u; i < material.mandel_iters; i++) {
@@ -88,17 +104,19 @@ fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
         if (r > BAILOUT || dr > max_dr) { break; }
 
         let r2 = r * r;
-        dr = 8.0 * r2 * r2 * r2 * r * dr + 1.0;
+        let r7 = r2 * r2 * r2 * r;
+        dr = 8.0 * r7 * dr + 1.0;
 
         let rho = length(z.xy);
         // on the axis phi is undefined, use 0 like atan2 does
         let xy = select(vec2<f32>(1.0, 0.0), z.xy / rho, rho > 0.0);
         let theta = complex_square(complex_square(complex_square(vec2<f32>(z.z, rho)))); // r^8 * (cos, sin)
         let phi = complex_square(complex_square(complex_square(xy)));                    // (cos, sin)
+        stretch *= mean_stretch(theta.y / max(r7 * rho, 1e-30));
         z = vec3<f32>(theta.y * phi, theta.x) + c;
     }
 
-    return Sample(0.5 * log(r) * r / dr, traps.trap, traps.fine);
+    return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
 }
 
 // Estimated distance from p to the Mandelbulb. Stops once `dr` passes `max_dr`, further
@@ -113,6 +131,7 @@ fn sd_mandelbulb(p: vec3<f32>, max_dr: f32) -> Sample {
     var z = p;
     var dr = 1.0;
     var r = 0.0;
+    var stretch = 1.0;
     var traps = Traps(1e20, 1e20);
 
     for (var i = 0u; i < material.mandel_iters; i++) {
@@ -122,7 +141,8 @@ fn sd_mandelbulb(p: vec3<f32>, max_dr: f32) -> Sample {
 
         // convert to polar, then scale and rotate the angles. atan2 rather than acos(z / r),
         // which loses all precision near the poles where z / r rounds to 1
-        let theta = atan2(length(z.xy), z.z) * power;
+        let rho = length(z.xy);
+        let theta = atan2(rho, z.z) * power;
         let phi = atan2(z.y, z.x) * power;
 
         // r^(power-1) is shared by the derivative and the new radius, saving a pow per iteration
@@ -132,11 +152,12 @@ fn sd_mandelbulb(p: vec3<f32>, max_dr: f32) -> Sample {
 
         // convert back to cartesian and add the constant
         let sin_theta = sin(theta);
+        stretch *= mean_stretch(sin_theta * r / max(rho, 1e-30));
         z = zr * vec3<f32>(sin_theta * cos(phi), sin_theta * sin(phi), cos(theta)) + c;
     }
 
     // formula for distance estimation
-    return Sample(0.5 * log(r) * r / dr, traps.trap, traps.fine);
+    return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
 }
 
 fn sphere_fold(z: vec3<f32>) -> vec3<f32> {
@@ -300,16 +321,27 @@ fn max_derivative(threshold: f32) -> f32 {
 }
 
 // Moves a hit onto the threshold shell, so the surface does not depend on where the last
-// step happened to land. `last_step` is the step that went from outside to inside.
-fn refine_hit(rd: vec3<f32>, t_hit: f32, last_step: f32, pixel: f32) -> f32 {
+// step happened to land. `last_step` is the step that went from outside to inside, and the
+// distances at both ends are in thresholds.
+fn refine_hit(rd: vec3<f32>, t_hit: f32, last_step: f32, dist_outside: f32, dist_hit: f32, pixel: f32) -> f32 {
+    var outside = vec2<f32>(t_hit - last_step, dist_outside);
+    var inside = vec2<f32>(t_hit, max(dist_hit, 0.0));
     var t = t_hit;
-    var step = last_step * 0.5;
     for (var i = 0; i < 8; i++) {
+        // Assume the distance changes evenly between both ends, but always leave some of each side
+        let share = (outside.y - 0.975) / max(outside.y - inside.y, 1e-6);
+        t = mix(outside.x, inside.x, clamp(share, 0.02, 0.98));
         let threshold = hit_threshold(t, pixel);
-        let dist = map(rd * t, 20.0 / threshold);
-        if (dist < threshold && dist > threshold * 0.95) { break; }
-        t += select(-step, step, dist > threshold);
-        step *= 0.5;
+        let dist = map(rd * t, 20.0 / threshold) / threshold;
+        if (dist < 1.0 && dist > 0.95) { break; }
+        // An end that stays counts as closer each time, or it could stay forever
+        if (dist < 1.0) {
+            inside = vec2<f32>(t, max(dist, 0.0));
+            outside.y = mix(outside.y, 1.0, 0.5);
+        } else {
+            outside = vec2<f32>(t, dist);
+            inside.y = mix(inside.y, 1.0, 0.5);
+        }
     }
     return t;
 }
@@ -336,25 +368,30 @@ fn render_ray(uv: vec2<f32>) -> vec3<f32> {
     var overstep = OVERSTEP;
     var last_dist = 0.0;
     var last_step = 0.0;
+    var last_thresholds = 1.0;
 
     for (var i = 0u; i < material.ray_steps && t < end; i++) {
         let threshold = hit_threshold(t, pixel);
-        let dist = map(rd * t, max_derivative(threshold));
+        let here = map_full(rd * t, max_derivative(threshold));
+        let dist = here.dist;
 
         // The surface may be in the gap between the free space around the last point and around
         // this one, go back to where the last point's ends
-        if (overstep > 1.0 && last_step > last_dist + max(dist, 0.0)) {
+        if (overstep > 1.0 && last_step > last_dist + max(dist, 0.0) * here.reach) {
             t += last_dist - last_step;
             last_step = last_dist;
             overstep = 1.0;
             continue;
         }
 
-        if (dist < threshold) { return shade_hit(rd, refine_hit(rd, t, last_step, pixel), pixel); }
+        if (dist < threshold) {
+            return shade_hit(rd, refine_hit(rd, t, last_step, last_thresholds, dist / threshold, pixel), pixel);
+        }
 
         // Stop half a threshold short
-        last_dist = (dist - 0.5 * threshold) * material.step_factor;
+        last_dist = (dist - 0.5 * threshold) * here.reach * material.step_factor;
         last_step = last_dist * overstep;
+        last_thresholds = dist / threshold;
         t += last_step;
     }
 
