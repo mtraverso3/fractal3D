@@ -131,11 +131,9 @@ export function createMandelbulb() {
             shader: 'mandelbulb-close-up',
             below: 1e-4,
         },
-        closeUpUniforms({ eye, distance }) {
+        closeUpUniforms({ eye, size }) {
             const { parameter: power, julia } = this;
-            // As in `view_size` of the shader
-            const viewSize = Math.min(2.5 * distance, 1.5);
-            return eyeOrbit(eye, { power, julia, raised: (z) => raised(z, power), viewSize });
+            return eyeOrbit(eye, { power, julia, raised: (z) => raised(z, power), viewSize: size });
         },
     };
 }

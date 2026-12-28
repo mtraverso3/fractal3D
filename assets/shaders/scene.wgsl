@@ -24,6 +24,7 @@ struct SceneMaterial {
     step_factor: f32,               // shortens steps for formulas that overestimate distance
     eye: vec3<f32>,                 // where the rays start
     surface_distance: f32,          // estimated distance from the eye to the surface
+    view_size: f32,                 // about how much of the surface is in view, which colors and haze follow
     camera_rotation: vec4<f32>,     // quaternion (x, y, z, w)
     light_angle: f32,               // radians around the view direction, 0 is from the right
     background_glow_intensity: f32,
@@ -66,18 +67,13 @@ fn palette(t: f32) -> vec3<f32> {
     return material.palette_a + material.palette_b * cos(TAU * (material.palette_c * t + material.palette_d));
 }
 
-// About how much of the surface is in view, which colors and haze follow
-fn view_size() -> f32 {
-    return clamp(2.5 * material.surface_distance, 1e-20, 1.5);
-}
-
 // Orbit traps, the smallest radius reached. `dr` tells how small the folds of an iteration are:
 // ones too small to see are left out, and `fine` also leaves out ones much larger than the view.
 struct Traps { trap: f32, fine: f32 };
 
 fn update_traps(traps: Traps, r: f32, dr: f32, max_dr: f32) -> Traps {
     let small = r + 0.12 * max(0.0, log(9.0 * dr / max_dr));
-    let large = 0.1 * max(0.0, -log(dr * view_size()));
+    let large = 0.1 * max(0.0, -log(dr * material.view_size));
     return Traps(min(traps.trap, small), min(traps.fine, small + large));
 }
 
@@ -121,7 +117,7 @@ fn openness(p: vec3<f32>, normal: vec3<f32>, t: f32) -> f32 {
 
 // 0 close to the surface, 1 when the whole fractal is in view
 fn overview() -> f32 {
-    return min(view_size(), 1.0);
+    return min(material.view_size, 1.0);
 }
 
 // What a ray sees behind the fractal: a halo around it from far away, ground and sky close up
@@ -171,7 +167,7 @@ fn shade(rd: vec3<f32>, t: f32, trap: f32, fine: f32, threshold: f32) -> vec3<f3
     let col = (ambient + diffuse_light + specular_light + rim_light) * ao;
 
     // haze that starts at a distance relative to the size of the view
-    let away = t / (view_size() * 9.0);
+    let away = t / (material.view_size * 9.0);
     let haze = 1.0 - 1.0 / (1.0 + pow(away * 0.35, 1.3) * material.haze);
     let max_haze = 1.0 - 0.75 * smoothstep(0.2, 0.9, overview());
     return mix(col, background(rd) * 1.6 + 0.004, min(haze, 0.93) * max_haze);

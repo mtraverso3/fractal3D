@@ -262,11 +262,12 @@ export class Renderer {
     }
 
     /**
-     * Draws the view of a camera with the shader loaded as `name`. The view has the `eye`, `rotation`, `distance` to the surface, and `center`,
-     * where the middle of the view is as shares of the canvas from its bottom left, and its scale.
+     * Draws the view of a camera with the shader loaded as `name`. The view has the `eye`, `rotation`,
+     * `distance` to the surface, `size` of what is in sight, for its colors, and `center`, where the
+     * middle of the view is as shares of the canvas from its bottom left, and its scale.
      * Unless `isMoving`, `refine` then finishes the picture.
      */
-    draw(name, { rotation, distance, center = [0.5, 0.5, 1], ...view }, { quality = 1, ...settings }, isMoving) {
+    draw(name, { rotation, distance, size: viewSize, center = [0.5, 0.5, 1], ...view }, { quality = 1, ...settings }, isMoving) {
         const gl = this.#gl;
         if (gl.isContextLost() || !this.has(name)) return;
         this.#scene = this.#scenes.get(name);
@@ -283,6 +284,7 @@ export class Renderer {
             resolution: size.map((length) => length * center[2]),
             camera_rotation: rotation,
             surface_distance: distance,
+            view_size: viewSize,
         });
         const [width, height] = size.map((length) => Math.max(1, Math.round(length * this.#pace.share)));
         this.#drawScene(this.#rough, width, height, [0, 0]);

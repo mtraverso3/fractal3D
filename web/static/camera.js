@@ -13,6 +13,12 @@ const FLIGHT_RADIUS = 1.6;
 const DRAG_OVER = 0.22;
 const DRAG_TURNS = 0.9;
 
+// What is in sight is on average up to this many times as far away as the surface below
+const USUAL_REACH = 14;
+// Closer than the first, what is in sight decides about haze, farther than the second only the
+// distance does
+const NEAR = [0.01, 0.1];
+
 // Seconds until turning by itself is at full speed
 const TURN_EASING = 1.5;
 
@@ -66,6 +72,26 @@ export function createCamera(object) {
 
     const ahead = () => hit(object, eye, forward)
         ?? Math.max(length(eye) - object.radius, distance() * 2);
+
+    // About how much of the surface is in view, which its colors and haze follow. Usually that is in
+    // proportion to the distance, but where the estimate of that is far too short, it follows what
+    // is in sight instead, or all of it would be gray from haze.
+    function viewSize() {
+        const estimate = Math.max(distance(), Number.EPSILON);
+        const near = 1 - smoothstep(...NEAR.map(Math.log), Math.log(estimate / object.radius));
+        let sum = 0;
+        let count = 0;
+        for (let v = -0.75; near > 0 && v < 1; v += 0.5) {
+            for (let u = -1.2; u < 1.5; u += 0.6) {
+                const t = hit(object, eye, camera.ray(u, v), 0.03);
+                if (!t) continue;
+                sum += estimate / t;
+                count++;
+            }
+        }
+        const further = count > 0 ? Math.max(1, count / sum / USUAL_REACH) : 1;
+        return Math.min(2.5 * estimate * further ** near, 1.5);
+    }
 
     // Near the surface, up is away from the object
     function level(share) {
@@ -290,7 +316,7 @@ export function createCamera(object) {
                 q[j] = (m[j][i] + m[i][j]) / s;
                 q[k] = (m[k][i] + m[i][k]) / s;
             }
-            return { eye, rotation: q, distance: distance(), up: normalized(eye) };
+            return { eye, rotation: q, distance: distance(), size: viewSize(), up: normalized(eye) };
         },
 
         get place() {
