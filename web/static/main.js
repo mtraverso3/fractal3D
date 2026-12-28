@@ -35,7 +35,8 @@ async function start() {
     let isChanged = true;
     let wasMoving = false;
 
-    // Asks for one frame. Only movement asks for the next, so a still view costs nothing.
+    // Asks for one frame. The next is only asked for while something moves or the picture is not
+    // finished yet, so after that a still view costs nothing.
     const requestFrame = () => {
         if (renderer && !frame) frame = requestAnimationFrame(draw);
     };
@@ -56,12 +57,15 @@ async function start() {
         // Every one has to move on, so no short circuits
         const isMoving = [input, camera, panel].map((part) => part.step(seconds)).some(Boolean);
         last = isMoving ? now : 0;
-        if (!isMoving && !wasMoving && !isChanged) return;
-        isChanged = false;
-        wasMoving = isMoving;
-        panel.follow(isMoving);
-        renderer.draw({ ...camera.view, center: viewCenter() }, object.uniforms(panel.settings));
-        if (isMoving) requestFrame();
+        if (isMoving || wasMoving || isChanged) {
+            isChanged = false;
+            wasMoving = isMoving;
+            panel.follow(isMoving);
+            renderer.draw({ ...camera.view, center: viewCenter() }, object.uniforms(panel.settings), isMoving);
+        } else {
+            renderer.refine();
+        }
+        if (isMoving || renderer.isRefining) requestFrame();
     }
 
     const created = new Renderer(canvas, await loadShader(object.shader));
