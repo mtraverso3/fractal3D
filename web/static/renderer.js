@@ -1,4 +1,4 @@
-import { createPace } from './pace.js';
+import { createBudget, createPace } from './pace.js';
 
 const SCENE_VERTEX = `#version 300 es
 uniform vec3 center;
@@ -41,9 +41,6 @@ void main() {
 
 const TILE = 128;
 const SAMPLES = 16;
-// Slow and quick frames while refining, between them the amount of work stays the same
-const SLOW_MS = 30;
-const QUICK_MS = 20;
 
 // Offsets within a pixel that cover it evenly, however many are used
 const sampleShift = (i) => (i ? [(i * 0.7548777) % 1 - 0.5, (i * 0.5698403) % 1 - 0.5] : [0, 0]);
@@ -72,7 +69,7 @@ export class Renderer {
     #sample = 0;
     #tiles = [];
     #refinedAt = 0;
-    #pixelsPerFrame = 0;
+    #budget;
 
     constructor(canvas, source) {
         this.#canvas = canvas;
@@ -224,6 +221,7 @@ export class Renderer {
         if (gl.isContextLost()) return;
         const now = performance.now();
         if (isMoving && this.#movedAt) this.#pace.frame(now - this.#movedAt);
+        else if (isMoving) this.#pace.start();
         this.#movedAt = isMoving ? now : 0;
 
         const size = this.#resize(quality);
@@ -248,7 +246,7 @@ export class Renderer {
         // At full size, this already is the first sample
         if (this.#pace.share === 1) this.#sample = 1;
         this.#samples = Math.round(SAMPLES * quality ** 2);
-        this.#pixelsPerFrame = width * height;
+        this.#budget = createBudget(width * height, TILE ** 2, size[0] * size[1]);
         this.#refinedAt = 0;
         this.#startSample(center);
     }
@@ -274,12 +272,9 @@ export class Renderer {
         const gl = this.#gl;
         if (gl.isContextLost() || !this.isRefining) return;
         const now = performance.now();
-        const waited = this.#refinedAt ? now - this.#refinedAt : QUICK_MS;
+        if (this.#refinedAt) this.#budget.frame(now - this.#refinedAt);
         this.#refinedAt = now;
-        if (waited > SLOW_MS) this.#pixelsPerFrame *= 0.6;
-        else if (waited < QUICK_MS) this.#pixelsPerFrame *= 1.3;
         const { width, height } = this.#fine;
-        this.#pixelsPerFrame = Math.min(Math.max(this.#pixelsPerFrame, TILE ** 2), width * height);
 
         gl.enable(gl.SCISSOR_TEST);
         if (this.#sample) {
@@ -287,7 +282,7 @@ export class Renderer {
             gl.blendColor(0, 0, 0, 1 / (this.#sample + 1));
             gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
         }
-        for (let pixels = this.#pixelsPerFrame; pixels > 0 && this.#tiles.length; pixels -= TILE ** 2) {
+        for (let { pixels } = this.#budget; pixels > 0 && this.#tiles.length; pixels -= TILE ** 2) {
             gl.scissor(...this.#tiles.pop(), TILE, TILE);
             this.#drawScene(this.#fine, width, height, sampleShift(this.#sample));
         }
