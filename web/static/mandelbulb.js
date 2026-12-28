@@ -85,10 +85,15 @@ export function createMandelbulb() {
         },
 
         /** What the shader needs to draw it with the menu's `settings`. */
-        uniforms(settings) {
+        uniforms({ palette, ...settings }) {
+            const [palette_a, palette_b, palette_c, palette_d] = palette;
             return {
                 ...SHADER_DEFAULTS,
                 ...settings,
+                palette_a,
+                palette_b,
+                palette_c,
+                palette_d,
                 julia: settings.julia ? [...settings.julia, 1] : [0, 0, 0, 0],
             };
         },
