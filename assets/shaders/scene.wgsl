@@ -68,7 +68,7 @@ fn palette(t: f32) -> vec3<f32> {
 
 // About how much of the surface is in view, which colors and haze follow
 fn view_size() -> f32 {
-    return clamp(2.5 * material.surface_distance, 1e-6, 1.5);
+    return clamp(2.5 * material.surface_distance, 1e-20, 1.5);
 }
 
 // Orbit traps, the smallest radius reached. `dr` tells how small the folds of an iteration are:
@@ -98,25 +98,25 @@ fn map(p: vec3<f32>, max_dr: f32) -> f32 {
 fn calculate_normal(p: vec3<f32>, threshold: f32) -> vec3<f32> {
     let h = threshold * 1.2;
     let max_dr = 20.0 / threshold;
-    let k = vec2<f32>(1.0, -1.0);
-    let gradient = (
-        k.xyy * map(p + k.xyy * h, max_dr) +
-        k.yyx * map(p + k.yyx * h, max_dr) +
-        k.yxy * map(p + k.yxy * h, max_dr) +
-        k.xxx * map(p + k.xxx * h, max_dr)
-    ) / h;
+    var gradient = vec3<f32>(0.0);
+    // A loop, as compilers copy all of the formula to each place that calls it
+    for (var i = 0u; i < 4u; i++) {
+        let corner = 2.0 * vec3<f32>(vec3<u32>(((i + 3u) >> 1u) & 1u, (i >> 1u) & 1u, i & 1u)) - 1.0;
+        gradient += corner * map(p + corner * h, max_dr) / h;
+    }
     return select(-normalize(p), normalize(gradient), dot(gradient, gradient) > 0.0);
 }
 
 // How much open space there is above the surface, 0 to 1, measured at three sizes
 fn openness(p: vec3<f32>, normal: vec3<f32>, t: f32) -> f32 {
-    let offsets = t * vec3<f32>(0.02, 0.06, 0.16);
-    let room = vec3<f32>(
-        map(p + normal * offsets.x, 3.0 / offsets.x),
-        map(p + normal * offsets.y, 3.0 / offsets.y),
-        map(p + normal * offsets.z, 3.0 / offsets.z),
-    ) / (0.55 * offsets);
-    return dot(clamp(room, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.3, 0.4, 0.3));
+    var offsets = t * vec3<f32>(0.02, 0.06, 0.16);
+    var open = 0.0;
+    for (var i = 0; i < 3; i++) {
+        let offset = offsets[i];
+        let room = map(p + normal * offset, 3.0 / offset) / (0.55 * offset);
+        open += select(0.3, 0.4, i == 1) * clamp(room, 0.0, 1.0);
+    }
+    return open;
 }
 
 // 0 close to the surface, 1 when the whole fractal is in view
@@ -180,7 +180,7 @@ fn shade(rd: vec3<f32>, t: f32, trap: f32, fine: f32, threshold: f32) -> vec3<f3
 // A surface counts as hit once it is closer than the size of a pixel at that distance,
 // so detail stays sharp when zooming in instead of being limited by a fixed threshold
 fn hit_threshold(t: f32, pixel: f32) -> f32 {
-    return max(t * pixel, MIN_THRESHOLD);
+    return max(t * pixel, min(MIN_THRESHOLD, 0.01 * material.surface_distance));
 }
 
 // Detail finer than the threshold can't change whether a ray hits

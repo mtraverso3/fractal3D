@@ -141,7 +141,6 @@ export class Renderer {
     #prepare(program) {
         const gl = this.#gl;
         this.#show = { program, used: gl.getUniformLocation(program, 'used') };
-        gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, gl.createBuffer());
         this.#rough = this.#createImage();
         this.#fine = this.#createImage();
         this.#first = this.#createImage();
@@ -149,21 +148,27 @@ export class Renderer {
         this.#resizeImage(this.#empty, 1, 1);
     }
 
-    // Where each field of the shader's settings is in its uniform buffer
+    // The uniform blocks of a scene, and where in them each field is
     #findFields(program) {
         const gl = this.#gl;
-        const size = gl.getActiveUniformBlockParameter(program, 0, gl.UNIFORM_BLOCK_DATA_SIZE);
-        const indices = [...gl.getActiveUniformBlockParameter(program, 0, gl.UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES)];
-        const offsets = gl.getActiveUniforms(program, indices, gl.UNIFORM_OFFSET);
-        const block = new ArrayBuffer(size);
-        const fields = new Map(indices.map((index, i) => {
-            const { name, type } = gl.getActiveUniform(program, index);
-            const View = { [gl.UNSIGNED_INT]: Uint32Array, [gl.INT]: Int32Array }[type] ?? Float32Array;
-            const length = { [gl.FLOAT_VEC2]: 2, [gl.FLOAT_VEC3]: 3, [gl.FLOAT_VEC4]: 4 }[type] ?? 1;
-            return [name.split('.').at(-1), new View(block, offsets[i], length)];
-        }));
-        gl.uniformBlockBinding(program, 0, 0);
-        return { block, fields };
+        const fields = new Map();
+        const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORM_BLOCKS);
+        const blocks = Array.from({ length: count }, (_, block) => {
+            const parameter = (name) => gl.getActiveUniformBlockParameter(program, block, name);
+            const data = new ArrayBuffer(parameter(gl.UNIFORM_BLOCK_DATA_SIZE));
+            const indices = [...parameter(gl.UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES)];
+            const offsets = gl.getActiveUniforms(program, indices, gl.UNIFORM_OFFSET);
+            indices.forEach((index, i) => {
+                const { name, type, size } = gl.getActiveUniform(program, index);
+                const View = { [gl.UNSIGNED_INT]: Uint32Array, [gl.INT]: Int32Array }[type] ?? Float32Array;
+                const length = { [gl.FLOAT_VEC2]: 2, [gl.FLOAT_VEC3]: 3, [gl.FLOAT_VEC4]: 4 }[type] ?? 1;
+                // Arrays have to be of vectors of 4, others would leave gaps
+                fields.set(name.split('.').at(-1).replace('[0]', ''), new View(data, offsets[i], length * size));
+            });
+            gl.uniformBlockBinding(program, block, block);
+            return { data, buffer: gl.createBuffer() };
+        });
+        return { blocks, fields };
     }
 
     get #hasFloats() {
@@ -218,7 +223,10 @@ export class Renderer {
         }
         gl.useProgram(this.#scene.program);
         gl.uniform3fv(this.#scene.center, center);
-        gl.bufferData(gl.UNIFORM_BUFFER, this.#scene.block, gl.DYNAMIC_DRAW);
+        this.#scene.blocks.forEach(({ data, buffer }, i) => {
+            gl.bindBufferBase(gl.UNIFORM_BUFFER, i, buffer);
+            gl.bufferData(gl.UNIFORM_BUFFER, data, gl.DYNAMIC_DRAW);
+        });
     }
 
     #drawScene(image, width, height, shift, first = this.#empty) {

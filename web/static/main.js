@@ -1,6 +1,6 @@
 import { createCamera } from './camera.js';
 import { setupInput } from './input.js';
-import { OBJECTS, uniformsOf } from './objects.js';
+import { OBJECTS, shaderOf, uniformsOf } from './objects.js';
 import { setupPanel, viewCenter } from './panel.js';
 import { pictureSizes, takePicture, thumbnailOf } from './picture.js';
 import { Renderer } from './renderer.js';
@@ -33,8 +33,13 @@ async function start() {
     const [first] = OBJECTS;
     const camera = createCamera(first);
     const created = new Renderer(canvas);
-    const load = async ({ shader }) => {
+    const loadNamed = async (shader) => {
         if (!created.has(shader)) await created.load(shader, await loadShader(shader));
+    };
+    // The shader for close-ups can wait. Until then, the other one draws them, with some noise.
+    const load = async (object) => {
+        await loadNamed(object.shader);
+        if (object.closeUp) loadNamed(object.closeUp.shader).then(changed, console.error);
     };
 
     let renderer = null;
@@ -66,12 +71,14 @@ async function start() {
         sizes: () => pictureSizes(canvas),
         takePicture: async (options) => {
             const { object, settings } = panel;
+            const { view } = camera;
+            const shader = shaderOf(object, view);
             return takePicture({
                 canvas,
-                shader: object.shader,
-                view: camera.view,
-                settings: uniformsOf(object, settings),
-                source: await loadShader(object.shader),
+                shader,
+                view,
+                settings: uniformsOf(object, view, settings),
+                source: await loadShader(shader),
                 ...options,
             });
         },
@@ -100,7 +107,9 @@ async function start() {
             panel.follow(isMoving);
             const { object, settings } = panel;
             const view = { ...camera.view, center: viewCenter() };
-            renderer.draw(object.shader, view, uniformsOf(object, settings), isMoving);
+            const wanted = shaderOf(object, view);
+            const shader = renderer.has(wanted) ? wanted : object.shader;
+            renderer.draw(shader, view, uniformsOf(object, view, settings), isMoving);
         } else {
             renderer.refine();
         }
@@ -112,6 +121,8 @@ async function start() {
         renderer = null;
     });
     const begin = async () => {
+        // A link can lead right to a close-up
+        await loadNamed(shaderOf(panel.object, camera.view));
         await load(panel.object);
         renderer = created;
         changed();

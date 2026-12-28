@@ -1,12 +1,12 @@
 // Finding the way near the surface of an `object`, one of those in objects.js
-import { DIRECTIONS, add, clamp, cross, dot, length, normalized, scaled } from './vector.js';
+import { DIRECTIONS, add, clamp, cross, dot, length, normalized, scaled, subtract } from './vector.js';
 
 const MAX_STEPS = 400;
 // As shares of the object's radius
 const OUTSIDE = 1.2;
 // A way counts as clear with this much room to its sides, for each unit of its length
 const CLEARANCE = 0.035;
-const MAX_HOPS = 12;
+const MAX_HOPS = 16;
 
 /** How far a ray goes until it hits, or null. `sharpness` is the size of what still counts as a hit, per unit. */
 export function hit(object, from, direction, sharpness = 0.001) {
@@ -18,9 +18,9 @@ export function hit(object, from, direction, sharpness = 0.001) {
     if (end < 0) return null;
     let t = Math.max(0, middle - Math.sqrt(half));
     for (let i = 0; i < MAX_STEPS; i++) {
-        const distance = object.distance(add(from, direction, t));
+        const { distance, room } = object.measure(add(from, direction, t));
         if (distance <= t * sharpness) return t;
-        t += distance;
+        t += room;
         if (t > end) return null;
     }
     return t;
@@ -109,11 +109,11 @@ function clearWay(object, from) {
     const up = normalized(from);
     let best = null;
     let bestRise = -Infinity;
-    const room = object.distance(from);
+    const height = object.distance(from);
     for (const direction of [up, ...DIRECTIONS]) {
         const rise = dot(direction, up);
         if (rise <= bestRise) continue;
-        let t = room * 0.5;
+        let t = height * 0.5;
         for (let i = 0; i < MAX_STEPS; i++) {
             const point = add(from, direction, t);
             if (length(point) > object.radius * OUTSIDE) {
@@ -121,9 +121,9 @@ function clearWay(object, from) {
                 bestRise = rise;
                 break;
             }
-            const distance = object.distance(point);
-            if (distance < Math.max(t * CLEARANCE, room * 0.5)) break;
-            t += distance;
+            const { distance, room } = object.measure(point);
+            if (room < t * CLEARANCE || distance < height * 0.5) break;
+            t += room;
         }
         if (direction === up && best) break;
     }
@@ -135,32 +135,30 @@ function clearWay(object, from) {
  * null where no way is found.
  */
 export function wayOut(object, from, radius) {
-    const path = [from];
-    for (let hop = 0; hop < MAX_HOPS; hop++) {
-        const here = path.at(-1);
-        const direction = clearWay(object, here);
+    // Around corners: through the most open spots in sight, and back to others where those lead nowhere
+    let spots = [{ point: from, distance: object.distance(from), before: null }];
+    for (let hop = 0; hop < MAX_HOPS && spots.length > 0; hop++) {
+        const here = spots.reduce((most, spot) => (spot.distance > most.distance ? spot : most));
+        const { point } = here;
+        const direction = clearWay(object, point);
         if (direction) {
-            const middle = -dot(here, direction);
-            const half = Math.max(middle ** 2 - dot(here, here) + radius ** 2, 0);
-            path.push(add(here, direction, middle + Math.sqrt(half)));
+            const middle = -dot(point, direction);
+            const half = Math.max(middle ** 2 - dot(point, point) + radius ** 2, 0);
+            const path = [add(point, direction, middle + Math.sqrt(half))];
+            for (let spot = here; spot; spot = spot.before) path.unshift(spot.point);
             return path;
         }
-        // Around a corner: to the most open spot in sight
-        let best = null;
-        let most = object.distance(here) * 1.05;
         for (const towards of DIRECTIONS) {
-            const t = hit(object, here, towards, CLEARANCE);
+            const t = hit(object, point, towards, CLEARANCE) ?? object.radius;
             for (const share of [0.3, 0.6]) {
-                const next = add(here, towards, (t ?? object.radius) * share);
-                const distance = object.distance(next);
-                if (distance > most) {
-                    most = distance;
-                    best = next;
-                }
+                const next = add(point, towards, t * share);
+                spots.push({ point: next, distance: object.distance(next), before: here });
             }
         }
-        if (!best) return null;
-        path.push(best);
+        // The same way out can be seen from everywhere close by
+        spots = spots.filter((spot) => (
+            spot.distance > 0 && length(subtract(spot.point, point)) > here.distance
+        ));
     }
     return null;
 }

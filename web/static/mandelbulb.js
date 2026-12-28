@@ -1,6 +1,9 @@
+import { eyeOrbit } from './eye-orbit.js';
 import { add, length } from './vector.js';
 
 const BAILOUT = 2;
+// Like in the shader
+const REACH = 1.4;
 const MAX_ITERATIONS = 60;
 // Beyond this growth, a point is closer to the surface than 64 bits can tell
 const MAX_GROWTH = 1e15;
@@ -54,23 +57,25 @@ const PLACES = {
     ],
 };
 
-// Angles times 8, by squaring complex numbers three times
-function raisedTo8([x, y, z]) {
-    const rho = Math.hypot(x, y) || Number.MIN_VALUE;
-    let [a, b, c, d] = [z, rho, x / rho, y / rho];
-    for (let i = 0; i < 3; i++) {
-        [a, b] = [a * a - b * b, 2 * a * b];
-        [c, d] = [c * c - d * d, 2 * c * d];
-    }
-    return [b * c, b * d, a];
-}
-
+// An iteration without adding the constant
 function raised([x, y, z], power) {
-    if (power === 8) return raisedTo8([x, y, z]);
-    const rho = Math.hypot(x, y);
+    const rho = Math.sqrt(x * x + y * y);
+    if (power === 8 && rho > 0) {
+        // Angles times 8, by squaring complex numbers three times
+        let [a, b, c, d] = [z, rho, x / rho, y / rho];
+        for (let i = 0; i < 3; i++) {
+            const next = a * a - b * b;
+            b *= 2 * a;
+            a = next;
+            const nextC = c * c - d * d;
+            d *= 2 * c;
+            c = nextC;
+        }
+        return [b * c, b * d, a];
+    }
     const theta = Math.atan2(rho, z) * power;
     const phi = Math.atan2(y, x) * power;
-    const r = Math.hypot(rho, z) ** power;
+    const r = Math.sqrt(x * x + y * y + z * z) ** power;
     return [r * Math.sin(theta) * Math.cos(phi), r * Math.sin(theta) * Math.sin(phi), r * Math.cos(theta)];
 }
 
@@ -82,7 +87,7 @@ export function createMandelbulb() {
         shapes: SHAPES,
         places: PLACES,
         control: { name: 'Power', range: [1, 16], step: 0.05 },
-        closest: 1e-4,
+        closest: 2e-11,
         start: [0.42, -0.4, -1],
 
         parameter: 8,
@@ -95,18 +100,41 @@ export function createMandelbulb() {
             return Math.min(BAILOUT, 1.03 * edge);
         },
 
-        distance(point) {
+        measure(point) {
             const { parameter: power } = this;
             const constant = this.julia ?? point;
             let z = point;
             let growth = 1;
+            let stretch = 1;
             for (let i = 0; i < MAX_ITERATIONS && growth < MAX_GROWTH; i++) {
                 const r = length(z);
-                if (r > BAILOUT) return (0.5 * Math.log(r) * r) / growth;
-                growth = power * r ** (power - 1) * growth + 1;
-                z = add(raised(z, power), constant);
+                if (r > BAILOUT) {
+                    const distance = (0.5 * Math.log(r) * r) / growth;
+                    return { distance, room: distance * Math.min(1, REACH * stretch ** -0.35) };
+                }
+                const rise = r ** (power - 1);
+                growth = power * rise * growth + 1;
+                const next = raised(z, power);
+                const around = Math.sqrt((next[0] ** 2 + next[1] ** 2) / Math.max(z[0] ** 2 + z[1] ** 2, 1e-300)) / Math.max(rise, 1e-300);
+                stretch *= (2 + around ** 2) / 3;
+                z = add(next, constant);
             }
-            return 0;
+            return { distance: 0, room: 0 };
+        },
+
+        distance(point) {
+            return this.measure(point).distance;
+        },
+
+        closeUp: {
+            shader: 'mandelbulb-close-up',
+            below: 1e-4,
+        },
+        closeUpUniforms({ eye, distance }) {
+            const { parameter: power, julia } = this;
+            // As in `view_size` of the shader
+            const viewSize = Math.min(2.5 * distance, 1.5);
+            return eyeOrbit(eye, { power, julia, raised: (z) => raised(z, power), viewSize });
         },
     };
 }
