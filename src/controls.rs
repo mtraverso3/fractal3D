@@ -2,15 +2,23 @@ use crate::material::{FractalMaterial, MandelbulbMaterial};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::winit::{UpdateMode, WinitSettings};
-use std::time::Duration;
+use std::{f32::consts::TAU, time::Duration};
 
 /// Movement per second, as a fraction of the distance to the fractal surface
 const MOVE_SPEED: f32 = 1.5;
 /// Closest the camera gets to the surface. Any nearer and f32 precision can no longer tell
 /// neighboring pixels apart, so the image turns blocky.
 const MIN_SURFACE_DISTANCE: f32 = 1e-4;
+/// Movement per second to get back out, if the fractal grew or turned around the camera
+const SPEED_INSIDE: f32 = 0.3;
+const SPACE_OUTSIDE: f32 = 0.01;
 const TURN_SPEED: f32 = 1.5;
 const MOUSE_SENSITIVITY: f32 = 0.005;
+
+// Ranges of the animations
+const ZOOM_CENTER: f32 = 2.75;
+const ZOOM_REACH: f32 = 0.25;
+const MAX_ANIMATED_POWER: f32 = 16.0;
 
 /// Every key handled by `keyboard_controls`
 const CONTROL_KEYS: [KeyCode; 10] = [
@@ -33,6 +41,9 @@ pub struct SimSettings {
     pub zoom_speed: f32,
     pub animate_power: bool,
     pub power_speed: f32,
+    /// Where the animations are in their cycles, in radians
+    zoom_phase: f32,
+    power_phase: f32,
 }
 
 impl Default for SimSettings {
@@ -43,6 +54,8 @@ impl Default for SimSettings {
             zoom_speed: 1.0,
             animate_power: false,
             power_speed: 1.0,
+            zoom_phase: 0.0,
+            power_phase: 0.0,
         }
     }
 }
@@ -50,6 +63,17 @@ impl Default for SimSettings {
 impl SimSettings {
     fn is_animating(&self) -> bool {
         self.animate_zoom || self.animate_power || self.rotation_speed > 0.0
+    }
+
+    /// Makes the zoom animation go on from `zoom`, as far as it reaches it
+    pub fn start_zoom_at(&mut self, zoom: f32) {
+        self.zoom_phase = ((zoom - ZOOM_CENTER) / ZOOM_REACH).clamp(-1.0, 1.0).asin();
+    }
+
+    /// Makes the power animation go on from `power`, as far as it reaches it
+    pub fn start_power_at(&mut self, power: f32) {
+        let t = power.max(1.0).ln() / MAX_ANIMATED_POWER.ln();
+        self.power_phase = (2.0 * t - 1.0).clamp(-1.0, 1.0).asin();
     }
 }
 
@@ -111,22 +135,27 @@ pub fn idle() -> WinitSettings {
 pub fn animate(
     time: Res<Time>,
     render_loop: Res<RenderLoop>,
-    settings: Res<SimSettings>,
+    mut settings: ResMut<SimSettings>,
     fractal: Res<FractalMaterial>,
     mut materials: ResMut<Assets<MandelbulbMaterial>>,
 ) {
     if !settings.is_animating() {
         return;
     }
-    let elapsed = time.elapsed_secs_f64();
     let dt = render_loop.delta_secs(&time);
+    if settings.animate_power {
+        settings.power_phase = (settings.power_phase + 0.1 * settings.power_speed * dt) % TAU;
+    }
+    if settings.animate_zoom {
+        settings.zoom_phase = (settings.zoom_phase + settings.zoom_speed * dt) % TAU;
+    }
 
     fractal.edit(&mut materials, |mat| {
         if settings.animate_power {
             // normalized 0.0 to 1.0 sine, goes 1 -> 16 -> 1 and loops
-            let t = (0.5 + 0.5 * (elapsed * 0.1 * settings.power_speed as f64).sin()) as f32;
+            let t = 0.5 + 0.5 * settings.power_phase.sin();
             // exponentially mapped because the power parameter has an exponential effect on the shape
-            mat.power = 16.0_f32.powf(t);
+            mat.power = MAX_ANIMATED_POWER.powf(t);
         }
 
         if settings.rotation_speed > 0.0 {
@@ -135,7 +164,7 @@ pub fn animate(
         }
 
         if settings.animate_zoom {
-            mat.camera_zoom = 2.75 + ((elapsed * settings.zoom_speed as f64).sin() as f32) * 0.25;
+            mat.camera_zoom = ZOOM_CENTER + ZOOM_REACH * settings.zoom_phase.sin();
         }
     });
 }
@@ -152,6 +181,7 @@ pub fn keyboard_controls(
     render_loop: Res<RenderLoop>,
     fractal: Res<FractalMaterial>,
     mut materials: ResMut<Assets<MandelbulbMaterial>>,
+    mut is_inside: Local<bool>,
 ) {
     if !keys.any_pressed(CONTROL_KEYS) {
         return;
@@ -183,14 +213,21 @@ pub fn keyboard_controls(
         if move_input != Vec3::ZERO {
             // slow down near the surface so close-up detail can be approached
             let distance = mat.distance(mat.eye());
-            let speed = distance.max(MIN_SURFACE_DISTANCE) * MOVE_SPEED;
+            // The surface is a thick layer of ever finer detail, so once inside, getting out
+            // takes the same speed until there is some space around
+            *is_inside = distance == 0.0 || (*is_inside && distance < SPACE_OUTSIDE);
+            let speed = if *is_inside {
+                SPEED_INSIDE
+            } else {
+                distance.max(MIN_SURFACE_DISTANCE) * MOVE_SPEED
+            };
             // move along the camera's own axes
             let local_move = move_input.normalize() * speed * dt;
             let position = mat.camera_position;
             mat.camera_position += mat.rotation().inverse() * local_move;
 
             let new_distance = mat.distance(mat.eye());
-            if new_distance < MIN_SURFACE_DISTANCE && new_distance < distance {
+            if !*is_inside && new_distance < MIN_SURFACE_DISTANCE && new_distance < distance {
                 mat.camera_position = position;
             }
         }
