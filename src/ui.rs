@@ -52,13 +52,23 @@ fn settings_panel(ui: &mut egui::Ui, mat: &mut MandelbulbMaterial, settings: &mu
 
     ui.separator();
     ui.heading("Animations");
-    ui.checkbox(&mut settings.animate_power, "Auto-Animate Power");
+    if ui
+        .checkbox(&mut settings.animate_power, "Auto-Animate Power")
+        .changed()
+    {
+        settings.start_power_at(mat.power);
+    }
     if settings.animate_power {
         ui.indent("power_speed", |ui| {
             ui.add(egui::Slider::new(&mut settings.power_speed, 0.01..=4.0).text("Power Speed"));
         });
     }
-    ui.checkbox(&mut settings.animate_zoom, "Auto-Animate Zoom");
+    if ui
+        .checkbox(&mut settings.animate_zoom, "Auto-Animate Zoom")
+        .changed()
+    {
+        settings.start_zoom_at(mat.camera_zoom);
+    }
     if settings.animate_zoom {
         ui.indent("zoom_speed", |ui| {
             ui.add(egui::Slider::new(&mut settings.zoom_speed, 0.1..=5.0).text("Zoom Speed"));
