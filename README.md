@@ -26,6 +26,7 @@ The page at [fractal.mtraverso.net](https://fractal.mtraverso.net) uses the same
 - `web/static/` — web page
 - `assets/shaders/scene.wgsl` — shader code that all objects share
 - `assets/shaders/objects/` — the formula of each object
+- `web/close-ups/` — what replaces parts of them very close to the surface, on the web page
 - `example/` — example outputs
 
 ## Example Output

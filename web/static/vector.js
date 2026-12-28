@@ -7,7 +7,8 @@ export const cross = (a, b) => [
     a[2] * b[0] - a[0] * b[2],
     a[0] * b[1] - a[1] * b[0],
 ];
-export const length = (a) => Math.hypot(a[0], a[1], a[2]);
+// Math.hypot takes many times as long
+export const length = (a) => Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
 export const normalized = (a) => scaled(a, 1 / (length(a) || 1));
 export const mix = (a, b, share) => add(scaled(a, 1 - share), b, share);
 

@@ -51,7 +51,7 @@ jobs:
       - name: Shaders
         run: |
           for object in assets/shaders/objects/*.wgsl; do
-            cat assets/shaders/scene.wgsl "$object" > object.wgsl
+            cat assets/shaders/scene.wgsl "$object" | grep -v '^#' > object.wgsl
             naga object.wgsl
           done
 

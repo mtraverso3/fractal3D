@@ -11,12 +11,20 @@ OUT=dist
 rm -rf "$OUT"
 mkdir "$OUT"
 cp web/static/* "$OUT/"
-for shader in assets/shaders/objects/*.wgsl; do
-    name=$(basename "$shader" .wgsl)
-    cat assets/shaders/scene.wgsl "$shader" web/sample.wgsl > "$OUT/$name.wgsl"
-    naga "$OUT/$name.wgsl" "$OUT/$name.frag" \
+translate() {
+    cat assets/shaders/scene.wgsl - web/sample.wgsl > "$OUT/$1.wgsl"
+    naga "$OUT/$1.wgsl" "$OUT/$1.frag" \
         --profile es300 --entry-point fragment_sample --shader-stage fragment
-    rm "$OUT/$name.wgsl"
+    rm "$OUT/$1.wgsl"
+}
+for shader in assets/shaders/objects/*.wgsl; do
+    grep -v '^#' "$shader" | translate "$(basename "$shader" .wgsl)"
+done
+# The versions for very close to the surface replace what is in #ifndef CLOSE_UP
+for shader in web/close-ups/*.wgsl; do
+    name=$(basename "$shader" .wgsl)
+    sed '/^#ifndef CLOSE_UP/,/^#endif/d' "assets/shaders/objects/$name.wgsl" | cat - "$shader" |
+        translate "$name-close-up"
 done
 
 # Everything the page loads goes into a directory named after its contents, so browsers can keep

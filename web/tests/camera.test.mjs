@@ -65,6 +65,27 @@ for (const object of OBJECTS) {
         });
     }
 
+    test(`${object.name}: zooming goes on until the closest distance, and back out`, () => {
+        const { camera, run } = setup(object);
+        let closest = Infinity;
+        for (let i = 0; i < 6; i++) {
+            camera.flyTo(camera.startPlace(1.5), { instantly: true });
+            camera.zoom(0.4, camera.ray(random() - 0.5, random() - 0.5));
+            for (let k = 0; k < 90; k++) {
+                camera.zoom(0.4);
+                run(8);
+            }
+            closest = Math.min(closest, object.distance(camera.place.eye));
+            for (let k = 0; k < 100; k++) {
+                camera.zoom(-0.4);
+                run(8);
+            }
+            run(200);
+            assert.ok(length(camera.place.eye) > object.radius * 3.9);
+        }
+        assert.ok(closest < object.closest * 6);
+    });
+
     test(`${object.name}: dragging near the surface follows it`, () => {
         const { camera } = setup(object);
         for (const [name, place] of Object.entries(object.places)) {

@@ -12,7 +12,11 @@ import { createMandelbulb } from './mandelbulb.js';
  * - `start`, the direction from the center to where the camera starts
  * - `radius` of a sphere around all of it. About 1.2, which light and colors are made for.
  * - `distance(point)`, estimated from there to the surface, or 0 inside
- * - `closest`, how near to the surface the shader's 32-bit numbers still make a clear picture
+ * - `measure(point)`, the same `distance` and the `room` that a ray has there: how far it can go
+ *   without passing through the surface, for estimates that can be too long
+ * - `closest`, how near to the surface there still is a clear picture, 1e-4 with 32-bit numbers
+ * - optionally `closeUp`, another `shader` to use `below` some distance to the surface, along with
+ *   `closeUpUniforms(view)`, what that one needs in addition
  */
 export const OBJECTS = [createMandelbulb()];
 
@@ -26,8 +30,8 @@ const SHADER_DEFAULTS = {
     supersampling: 0,
 };
 
-/** What the shader needs to draw `object` with the menu's `settings`, besides the camera. */
-export function uniformsOf(object, { palette, ...settings }) {
+/** What the shader needs to draw a `view` of `object` with the menu's `settings`, besides the camera. */
+export function uniformsOf(object, view, { palette, ...settings }) {
     const [palette_a, palette_b, palette_c, palette_d] = palette;
     return {
         ...SHADER_DEFAULTS,
@@ -38,5 +42,11 @@ export function uniformsOf(object, { palette, ...settings }) {
         palette_c,
         palette_d,
         julia: object.julia ? [...object.julia, 1] : [0, 0, 0, 0],
+        ...(shaderOf(object, view) === object.shader ? {} : object.closeUpUniforms(view)),
     };
+}
+
+/** The name of the shader for a `view` of `object`. */
+export function shaderOf({ shader, closeUp }, { distance }) {
+    return closeUp && distance < closeUp.below ? closeUp.shader : shader;
 }

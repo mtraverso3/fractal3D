@@ -39,14 +39,25 @@ fn complex_power(a: vec2<f32>, n: u32) -> vec2<f32> {
     return result;
 }
 
-// `sd_mandelbulb` for power 8, without any trigonometry. Multiplying an angle by 8 is the same
+// Where the iterations of a point are
+struct Orbit { z: vec3<f32>, dr: f32, stretch: f32, traps: Traps };
+
+// Very close to the surface, the web version starts from web/close-ups/mandelbulb.wgsl instead
+#ifndef CLOSE_UP
+// Where the iterations start for p, which is relative to the eye
+fn start_orbit(p: vec3<f32>, max_dr: f32) -> Orbit {
+    return Orbit(material.eye + p, 1.0, 1.0, Traps(1e20, 1e20));
+}
+#endif
+
+// `map_full` for power 8, without any trigonometry. Multiplying an angle by 8 is the same
 // as squaring a complex number at that angle three times.
-fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
-    var z = p;
-    var dr = 1.0;
+fn sd_mandelbulb_8(start: Orbit, c: vec3<f32>, max_dr: f32) -> Sample {
+    var z = start.z;
+    var dr = start.dr;
     var r = 0.0;
-    var stretch = 1.0;
-    var traps = Traps(1e20, 1e20);
+    var stretch = start.stretch;
+    var traps = start.traps;
 
     for (var i = 0u; i < material.iterations; i++) {
         r = length(z);
@@ -69,15 +80,15 @@ fn sd_mandelbulb_8(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
     return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
 }
 
-// `sd_mandelbulb` for the other whole powers up to 16, also without trigonometry
-fn sd_mandelbulb_whole(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
+// `map_full` for the other whole powers up to 16, also without trigonometry
+fn sd_mandelbulb_whole(start: Orbit, c: vec3<f32>, max_dr: f32) -> Sample {
     let power = material.parameter;
     let n = u32(power);
-    var z = p;
-    var dr = 1.0;
+    var z = start.z;
+    var dr = start.dr;
     var r = 0.0;
-    var stretch = 1.0;
-    var traps = Traps(1e20, 1e20);
+    var stretch = start.stretch;
+    var traps = start.traps;
 
     for (var i = 0u; i < material.iterations; i++) {
         r = length(z);
@@ -98,21 +109,21 @@ fn sd_mandelbulb_whole(p: vec3<f32>, c: vec3<f32>, max_dr: f32) -> Sample {
     return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
 }
 
-// Estimated distance from p to the Mandelbulb. Stops once `dr` passes `max_dr`, further
-// iterations only add detail smaller than about 1/max_dr.
-fn sd_mandelbulb(p: vec3<f32>, max_dr: f32) -> Sample {
+// The Mandelbulb at p, which is relative to the eye
+fn map_full(p: vec3<f32>, max_dr: f32) -> Sample {
     let power = material.parameter;
     // julia mode adds a fixed constant instead of the sample point
-    let c = select(p, material.julia.xyz, material.julia.w > 0.5);
+    let c = select(material.eye + p, material.julia.xyz, material.julia.w > 0.5);
+    let start = start_orbit(p, max_dr);
 
-    if (power == 8.0) { return sd_mandelbulb_8(p, c, max_dr); }
-    if (power == floor(power) && power <= 16.0) { return sd_mandelbulb_whole(p, c, max_dr); }
+    if (power == 8.0) { return sd_mandelbulb_8(start, c, max_dr); }
+    if (power == floor(power) && power <= 16.0) { return sd_mandelbulb_whole(start, c, max_dr); }
 
-    var z = p;
-    var dr = 1.0;
+    var z = start.z;
+    var dr = start.dr;
     var r = 0.0;
-    var stretch = 1.0;
-    var traps = Traps(1e20, 1e20);
+    var stretch = start.stretch;
+    var traps = start.traps;
 
     for (var i = 0u; i < material.iterations; i++) {
         r = length(z);
@@ -138,11 +149,6 @@ fn sd_mandelbulb(p: vec3<f32>, max_dr: f32) -> Sample {
 
     // formula for distance estimation
     return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
-}
-
-// The object at p, which is relative to the eye
-fn map_full(p: vec3<f32>, max_dr: f32) -> Sample {
-    return sd_mandelbulb(material.eye + p, max_dr);
 }
 
 // Radius around the origin that contains the whole surface, everything further out escapes. For

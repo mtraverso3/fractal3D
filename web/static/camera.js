@@ -152,7 +152,11 @@ export function createCamera(object) {
             const all = length(offset);
             if (all > left) {
                 eye = add(eye, offset, left / all);
-                break;
+                // The way may still go through something thin, but the view never stops inside
+                if (distance() > 0) break;
+                left = all * 0.02;
+                exit.size += left;
+                continue;
             }
             [eye] = exit.path;
             exit.path.shift();
