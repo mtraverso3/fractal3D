@@ -190,6 +190,53 @@ details[open] > summary {
     gap: 10px;
 }
 
+.hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+#saved-places {
+    display: grid;
+    max-height: 184px;
+    overflow-y: auto;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+#saved-places li {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+    align-items: center;
+}
+
+#saved-places .place {
+    padding: 0;
+    overflow: hidden;
+    line-height: 0;
+}
+
+#saved-places img {
+    width: 64px;
+    height: 40px;
+}
+
+#saved-places input {
+    min-width: 0;
+}
+
+#saved-places input:not(:hover, :focus) {
+    border-color: transparent;
+    background: none;
+}
+
+#save-image {
+    min-width: 96px;
+}
+
 [hidden] {
     display: none !important;
 }
@@ -292,7 +339,7 @@ button[aria-pressed="true"] {
 
 /* Sized for fingers. Safari on iPhones zooms the page into focused fields with smaller text. */
 @media (pointer: coarse) {
-    #panel :is(button, select) {
+    #panel :is(button, select, #saved-places input) {
         box-sizing: border-box;
         min-height: 40px;
         font-size: 16px;

@@ -74,6 +74,8 @@ export class Renderer {
     #tiles = [];
     #refinedAt = 0;
     #budget;
+    // What the canvas shows, as `#present` was given it
+    #shown = null;
 
     constructor(canvas, source) {
         this.#canvas = canvas;
@@ -128,6 +130,7 @@ export class Renderer {
         this.#empty = this.#createImage();
         this.#resizeImage(this.#empty, 1, 1);
         this.#tiles = [];
+        this.#shown = null;
     }
 
     // Where each field of the shader's settings is in its uniform buffer
@@ -222,6 +225,17 @@ export class Renderer {
         gl.bindTexture(gl.TEXTURE_2D, image.texture);
         gl.uniform2f(this.#show.used, width / image.width, height / image.height);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        this.#shown = [image, width, height];
+    }
+
+    /** Puts the last picture on the canvas again, which browsers only let others read right after. */
+    showAgain() {
+        if (this.#shown && !this.#gl.isContextLost()) this.#present(...this.#shown);
+    }
+
+    /** Gives back the graphics memory. */
+    dispose() {
+        this.#gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
 
     /**
@@ -287,6 +301,12 @@ export class Renderer {
     /** Whether the last view drawn can still get better. */
     get isRefining() {
         return this.#tiles.length > 0;
+    }
+
+    /** The finished share of the last view drawn. */
+    get progress() {
+        const all = Math.ceil(this.#fine.width / TILE) * Math.ceil(this.#fine.height / TILE);
+        return this.isRefining ? (this.#sample + 1 - this.#tiles.length / all) / this.#samples : 1;
     }
 
     /** Works on the finished picture for about a frame, and shows how far it is. */
