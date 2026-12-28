@@ -247,6 +247,14 @@ button[aria-pressed="true"] {
     border-color: var(--accent);
 }
 
+#loading {
+    position: fixed;
+    inset: 50% 0 auto;
+    margin: 0;
+    color: var(--muted);
+    text-align: center;
+}
+
 .links {
     position: fixed;
     bottom: 10px;

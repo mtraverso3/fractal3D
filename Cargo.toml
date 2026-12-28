@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-# Only the parts of Bevy the app uses, its defaults double the size of the web build
+# Only the parts of Bevy the app uses, its defaults add over 100 packages
 bevy = { version = "0.17.3", default-features = false, features = [
     "std",
     "async_executor",
@@ -15,7 +15,6 @@ bevy = { version = "0.17.3", default-features = false, features = [
     "bevy_asset",
     "bevy_core_pipeline",
     "bevy_sprite_render",
-    "webgl2",
     "x11",
     "wayland",
 ] }
@@ -35,11 +34,3 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 1
-
-# Web build, optimized for size to stay under Cloudflare's 25 MiB per-asset limit
-[profile.wasm-release]
-inherits = "release"
-opt-level = "z"
-lto = "fat"
-strip = true
-panic = "abort"

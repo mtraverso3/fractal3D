@@ -25,39 +25,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
         with:
           key: lint
 
-      # Bevy's native dependencies for audio, input and windowing on Linux
+      # Bevy's native dependencies for windowing on Linux
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-
-      # The shader is only compiled when the app runs, so cargo never sees its errors.
-      # naga matches the version Bevy uses, and GLSL ES 3.00 is what WebGL2 gets.
-      - name: Read naga version
-        id: versions
-        run: echo "naga=$(grep -A1 '^name = "naga"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
-
-      - name: Install naga
-        run: cargo install naga-cli --version "${{ steps.versions.outputs.naga }}" --locked
-
-      - name: Shader
-        run: |
-          naga assets/shaders/mandelbulb.wgsl
-          naga assets/shaders/mandelbulb.wgsl "$RUNNER_TEMP/mandelbulb.frag" \
-            --profile es300 --entry-point fragment --shader-stage fragment
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev
 
       - name: Format
         run: cargo fmt --check
 
-      - name: Clippy (desktop)
+      - name: Clippy
         run: cargo clippy -- -D warnings
-
-      - name: Clippy (web)
-        run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
 
   web:
     runs-on: ubuntu-latest
@@ -66,7 +47,13 @@ jobs:
 
       - uses: ./.github/actions/setup-web
 
-      # Also fails if the wasm grows past Cloudflare's 25 MiB asset limit
+      # The desktop app only compiles its shader when it runs, so cargo never sees its errors
+      - name: Shaders
+        run: for shader in assets/shaders/*.wgsl; do naga "$shader"; done
+
+      - name: Test
+        run: node --test web/tests/*.mjs
+
       - name: Build
         run: bash web/build.sh
 
