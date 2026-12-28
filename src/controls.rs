@@ -1,8 +1,8 @@
 use crate::material::{FractalMaterial, MandelbulbMaterial};
-use bevy::input::mouse::MouseMotion;
+use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
-use bevy::winit::WinitSettings;
-use bevy_egui::EguiContexts;
+use bevy::winit::{UpdateMode, WinitSettings};
+use std::time::Duration;
 
 /// Movement per second, as a fraction of the distance to the fractal surface
 const MOVE_SPEED: f32 = 1.5;
@@ -89,11 +89,22 @@ pub fn manage_render_loop(
     }
     render_loop.continuous = continuous;
     *winit_settings = if continuous {
-        WinitSettings::continuous()
+        // Slows down to 60 updates per second in the background
+        WinitSettings::game()
     } else {
-        // Reacts to window and egui redraw requests, so the UI still updates immediately
-        WinitSettings::desktop_app()
+        idle()
     };
+}
+
+/// Waits for input to the window or a redraw request from the UI. Unlike Bevy's `desktop_app`,
+/// it does not update every few seconds or when the mouse moves elsewhere.
+pub fn idle() -> WinitSettings {
+    // Bevy keeps polling with `Duration::MAX`, although its docs suggest it to wait forever
+    let wait = UpdateMode::reactive_low_power(Duration::from_secs(60 * 60));
+    WinitSettings {
+        focused_mode: wait,
+        unfocused_mode: wait,
+    }
 }
 
 /// Drives the time based animations: power, zoom and auto rotation
@@ -126,26 +137,6 @@ pub fn animate(
         if settings.animate_zoom {
             mat.camera_zoom = 2.75 + ((elapsed * settings.zoom_speed as f64).sin() as f32) * 0.25;
         }
-    });
-}
-
-/// Keeps the fullscreen quad and the shader resolution in sync with the window
-pub fn fit_to_window(
-    window: Single<&Window>,
-    mut quad: Single<&mut Transform, With<MeshMaterial2d<MandelbulbMaterial>>>,
-    fractal: Res<FractalMaterial>,
-    mut materials: ResMut<Assets<MandelbulbMaterial>>,
-) {
-    let size = window.size();
-
-    let scale = size.extend(1.0);
-    if quad.scale != scale {
-        quad.scale = scale;
-    }
-
-    fractal.edit(&mut materials, |mat| {
-        // rays are cast per physical pixel, which matters for the hit threshold
-        mat.resolution = window.physical_size().as_vec2();
     });
 }
 
@@ -210,31 +201,17 @@ pub fn keyboard_controls(
     });
 }
 
-/// Rotates the camera about the origin while the left mouse button is dragged
+/// Rotates the camera about the origin with the mouse
 pub fn mouse_controls(
-    buttons: Res<ButtonInput<MouseButton>>,
-    mut motion: MessageReader<MouseMotion>,
-    mut contexts: EguiContexts,
+    motion: Res<AccumulatedMouseMotion>,
     fractal: Res<FractalMaterial>,
     mut materials: ResMut<Assets<MandelbulbMaterial>>,
-) -> Result {
-    // Motion over the egui window, or without the button held, is dropped rather than
-    // left queued up and applied later
-    let ctx = contexts.ctx_mut()?;
-    if !buttons.pressed(MouseButton::Left)
-        || ctx.is_pointer_over_area()
-        || ctx.wants_pointer_input()
-    {
-        motion.clear();
-        return Ok(());
+) {
+    let delta = motion.delta * MOUSE_SENSITIVITY;
+    if delta == Vec2::ZERO {
+        return;
     }
-
     fractal.edit(&mut materials, |mat| {
-        for ev in motion.read() {
-            let delta_yaw = Quat::from_rotation_y(-ev.delta.x * MOUSE_SENSITIVITY);
-            let delta_pitch = Quat::from_rotation_x(ev.delta.y * MOUSE_SENSITIVITY);
-            mat.rotate(delta_yaw * delta_pitch);
-        }
+        mat.rotate(Quat::from_rotation_y(-delta.x) * Quat::from_rotation_x(delta.y));
     });
-    Ok(())
 }

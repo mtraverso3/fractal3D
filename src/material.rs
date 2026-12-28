@@ -1,10 +1,28 @@
 use bevy::{
+    asset::{load_internal_asset, uuid_handle},
     prelude::*,
     reflect::TypePath,
     render::render_resource::{AsBindGroup, ShaderType},
     shader::ShaderRef,
-    sprite_render::Material2d,
+    sprite_render::{Material2d, Material2dPlugin},
 };
+
+const SHADER: Handle<Shader> = uuid_handle!("2f1c7f0e-6f0b-4f43-9d0a-5b8f3c1e7a92");
+
+pub struct MaterialPlugin;
+
+impl Plugin for MaterialPlugin {
+    fn build(&self, app: &mut App) {
+        // Built into the binary, so that it also runs outside of the repository
+        load_internal_asset!(
+            app,
+            SHADER,
+            "../assets/shaders/mandelbulb.wgsl",
+            Shader::from_wgsl
+        );
+        app.add_plugins(Material2dPlugin::<MandelbulbMaterial>::default());
+    }
+}
 
 /// Cosine palette `a + b * cos(TAU * (c * t + d))`, see https://iquilezles.org/articles/palettes/
 #[derive(ShaderType, Clone, Copy, PartialEq)]
@@ -192,7 +210,7 @@ impl MandelbulbMaterial {
 
 impl Material2d for MandelbulbMaterial {
     fn fragment_shader() -> ShaderRef {
-        "shaders/mandelbulb.wgsl".into()
+        SHADER.into()
     }
 }
 
