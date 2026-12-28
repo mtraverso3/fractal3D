@@ -2,7 +2,7 @@
 import { length } from './vector.js';
 import { axes } from './surface.js';
 
-// The settings of each kind of shape, with how many numbers they have. Links that name no kind
+// The settings of each kind of object, by the name of its shader, with how many numbers they have. Links that name no kind
 // show the first.
 const KINDS = {
     mandelbulb: { power: 1, julia: 3 },

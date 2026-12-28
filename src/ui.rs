@@ -29,7 +29,7 @@ fn settings_panel(ui: &mut egui::Ui, mat: &mut MandelbulbMaterial, settings: &mu
         !settings.animate_power,
         egui::Slider::new(&mut mat.power, -2.0..=16.0).text("Power"),
     );
-    ui.add(egui::Slider::new(&mut mat.mandel_iters, 1..=50).text("Iterations"));
+    ui.add(egui::Slider::new(&mut mat.iterations, 1..=50).text("Iterations"));
 
     ui.separator();
     ui.label("Rendering Quality");

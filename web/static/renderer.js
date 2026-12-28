@@ -47,20 +47,19 @@ const SAMPLES = 16;
 const sampleShift = (i) => (i ? [(i * 0.7548777) % 1 - 0.5, (i * 0.5698403) % 1 - 0.5] : [0, 0]);
 
 /**
- * Draws a shader of `assets/shaders`, translated to GLSL by the build, on `canvas`. Knows nothing
- * about the object: settings go to the uniforms of the same names.
+ * Draws objects on `canvas` with their shaders, translated to GLSL by the build. Knows nothing else
+ * about them: settings go to the uniforms of the same names.
  *
  * Moving views are drawn as large as the device manages without getting jerky. Still ones are then
  * redrawn at full size, a few tiles per frame, and averaged over slightly shifted pixels.
  */
 export class Renderer {
     #canvas;
-    #source;
     #gl;
+    // The program and uniforms of each shader loaded, and of the one in use
+    #scenes = new Map();
     #scene;
-    #show;
-    #block;
-    #fields;
+    #show = null;
     // Images of the scene: one for moving views, using only part of it, and one for still ones
     #rough;
     #fine;
@@ -77,18 +76,31 @@ export class Renderer {
     // What the canvas shows, as `#present` was given it
     #shown = null;
 
-    constructor(canvas, source) {
+    constructor(canvas) {
         this.#canvas = canvas;
-        this.#source = source;
         this.#gl = canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
         if (!this.#gl) throw new Error('WebGL2 is not available');
     }
 
-    /** Compiles the shaders, also needed again after the browser took the context away. */
-    async compile() {
+    has(name) {
+        return this.#scenes.has(name);
+    }
+
+    /** Forgets everything loaded, needed after the browser took the context away. */
+    clear() {
+        this.#scenes.clear();
+        this.#show = null;
+        this.#shown = null;
+        this.#tiles = [];
+    }
+
+    /** Compiles the shader `source` for drawing with `name`. */
+    async load(name, source) {
         const gl = this.#gl;
-        const scene = `${this.#source.replace('void main()', 'void draw_fragment()')}${CLAMPED}`;
-        const programs = [[SCENE_VERTEX, scene], [SHOW_VERTEX, SHOW_FRAGMENT]].map((sources) => {
+        const scene = `${source.replace('void main()', 'void draw_fragment()')}${CLAMPED}`;
+        const pairs = [[SCENE_VERTEX, scene]];
+        if (!this.#show) pairs.push([SHOW_VERTEX, SHOW_FRAGMENT]);
+        const programs = pairs.map((sources) => {
             const program = gl.createProgram();
             const shaders = sources.map((source, i) => {
                 const shader = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
@@ -115,40 +127,43 @@ export class Renderer {
             }
         }
 
-        const [scenePass, showPass] = programs.map(({ program }) => ({
+        const [{ program }, show] = programs;
+        this.#scenes.set(name, {
             program,
-            uniform: (name) => gl.getUniformLocation(program, name),
-        }));
-        this.#scene = {
-            program: scenePass.program, center: scenePass.uniform('center'), shift: scenePass.uniform('shift'),
-        };
-        this.#show = { program: showPass.program, used: showPass.uniform('used') };
-        this.#findFields();
+            center: gl.getUniformLocation(program, 'center'),
+            shift: gl.getUniformLocation(program, 'shift'),
+            ...this.#findFields(program),
+        });
+        if (show && !this.#show) this.#prepare(show.program);
+    }
+
+    // Sets up what all scenes share
+    #prepare(program) {
+        const gl = this.#gl;
+        this.#show = { program, used: gl.getUniformLocation(program, 'used') };
+        gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, gl.createBuffer());
         this.#rough = this.#createImage();
         this.#fine = this.#createImage();
         this.#first = this.#createImage();
         this.#empty = this.#createImage();
         this.#resizeImage(this.#empty, 1, 1);
-        this.#tiles = [];
-        this.#shown = null;
     }
 
     // Where each field of the shader's settings is in its uniform buffer
-    #findFields() {
+    #findFields(program) {
         const gl = this.#gl;
-        const { program } = this.#scene;
         const size = gl.getActiveUniformBlockParameter(program, 0, gl.UNIFORM_BLOCK_DATA_SIZE);
         const indices = [...gl.getActiveUniformBlockParameter(program, 0, gl.UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES)];
         const offsets = gl.getActiveUniforms(program, indices, gl.UNIFORM_OFFSET);
-        this.#block = new ArrayBuffer(size);
-        this.#fields = new Map(indices.map((index, i) => {
+        const block = new ArrayBuffer(size);
+        const fields = new Map(indices.map((index, i) => {
             const { name, type } = gl.getActiveUniform(program, index);
             const View = { [gl.UNSIGNED_INT]: Uint32Array, [gl.INT]: Int32Array }[type] ?? Float32Array;
             const length = { [gl.FLOAT_VEC2]: 2, [gl.FLOAT_VEC3]: 3, [gl.FLOAT_VEC4]: 4 }[type] ?? 1;
-            return [name.split('.').at(-1), new View(this.#block, offsets[i], length)];
+            return [name.split('.').at(-1), new View(block, offsets[i], length)];
         }));
-        gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, gl.createBuffer());
         gl.uniformBlockBinding(program, 0, 0);
+        return { block, fields };
     }
 
     get #hasFloats() {
@@ -196,14 +211,14 @@ export class Renderer {
 
     #setUniforms(center, values) {
         const gl = this.#gl;
-        for (const [name, field] of this.#fields) {
+        for (const [name, field] of this.#scene.fields) {
             const value = values[name];
             if (value === undefined) throw new Error(`Nothing sets the uniform ${name}`);
             field.set(typeof value === 'number' ? [value] : value);
         }
         gl.useProgram(this.#scene.program);
         gl.uniform3fv(this.#scene.center, center);
-        gl.bufferData(gl.UNIFORM_BUFFER, this.#block, gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.UNIFORM_BUFFER, this.#scene.block, gl.DYNAMIC_DRAW);
     }
 
     #drawScene(image, width, height, shift, first = this.#empty) {
@@ -239,13 +254,14 @@ export class Renderer {
     }
 
     /**
-     * Draws the view of `camera`: its `eye`, `rotation`, `distance` to the surface, and `center`,
-     * where the middle of the view is as shares of the canvas from its bottom left, and its scale. Unless `isMoving`, `refine`
-     * then finishes the picture.
+     * Draws the view of a camera with the shader loaded as `name`. The view has the `eye`, `rotation`, `distance` to the surface, and `center`,
+     * where the middle of the view is as shares of the canvas from its bottom left, and its scale.
+     * Unless `isMoving`, `refine` then finishes the picture.
      */
-    draw({ rotation, distance, center = [0.5, 0.5, 1], ...view }, { quality = 1, ...settings }, isMoving) {
+    draw(name, { rotation, distance, center = [0.5, 0.5, 1], ...view }, { quality = 1, ...settings }, isMoving) {
         const gl = this.#gl;
-        if (gl.isContextLost()) return;
+        if (gl.isContextLost() || !this.has(name)) return;
+        this.#scene = this.#scenes.get(name);
         const now = performance.now();
         if (isMoving && this.#movedAt) this.#pace.frame(now - this.#movedAt);
         else if (isMoving) this.#pace.start();

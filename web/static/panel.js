@@ -1,6 +1,5 @@
 import { readLink, readRows, writeLink } from './link.js';
-import { POWER_RANGE, SHAPES } from './mandelbulb.js';
-import { PLACES, findPlace, placeNamed } from './places.js';
+import { findPlace, placeFrom } from './places.js';
 import { setupSavedPlaces } from './saved.js';
 import { outside } from './surface.js';
 import { clamp, length, scaled } from './vector.js';
@@ -20,8 +19,7 @@ const CUSTOM_BASE = [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]];
 const DEFAULT_COLORS = {
     density: 1.05, shift: 0.93, light: 50, rim: 0.25, shadows: 1.2, haze: 0.6, background: 1,
 };
-const FIRST_SHAPE = 'Mandelbulb';
-// Radians per second through the powers and back
+// Radians per second through the range of the parameter and back
 const SWEEP_SPEED = 0.1;
 const SUPERSCRIPTS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const READOUT_MS = 120;
@@ -80,16 +78,24 @@ export function viewCenter() {
     return [0.5 + panel.getBoundingClientRect().right / innerWidth / 2, 0.5, 1];
 }
 
+const firstShape = ({ shapes }) => Object.keys(shapes)[0];
+// What links call the parameter of an object
+const settingName = ({ control }) => control.name.toLowerCase();
+
 /**
- * Fills in the menu and connects it to `object` and `camera`. `changed()` is called when there is
- * something new to draw. `thumbnail()` returns a small picture of the view as a data URL, `sizes()`
- * what `pictureSizes` does, and `takePicture({ scale, signal, progress })` a PNG of the view.
+ * Fills in the menu and connects it to `camera`, which flies around the first of `objects`. Calls
+ * `changed()` when there is something new to draw, and awaits `load(object)` before another object
+ * is shown. `thumbnail()` returns a small picture of the view as a data URL, `sizes()` what
+ * `pictureSizes` does, and `takePicture({ scale, signal, progress })` a PNG of the view.
  */
-export function setupPanel(object, camera, { changed, thumbnail, sizes, takePicture }) {
+export function setupPanel(objects, camera, { changed, load, thumbnail, sizes, takePicture }) {
+    let [object] = objects;
     const colors = { palette: 'Standard', custom: null, ...DEFAULT_COLORS };
     // The name of the shape or place shown, or '' after moving away from a place
-    let location = FIRST_SHAPE;
-    // How far a sweep through the powers is, in radians
+    let location = firstShape(object);
+    // What was picked, while its object is still loading
+    let loading = null;
+    // How far a sweep of the parameter is, in radians
     let sweep = null;
     let turnsAlone = !calmMotion.matches;
     let readoutTime = 0;
@@ -104,16 +110,30 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
         $('zoom-limit').hidden = !camera.atClosest;
     }
 
+    function updateParameter() {
+        $('parameter').value = object.parameter;
+        $('parameter-value').textContent = Number(object.parameter.toFixed(1));
+    }
+
+    // The slider and what it is called, which depend on the object
+    function updateControl() {
+        const { name, range, step } = object.control;
+        $('object-name').textContent = object.name;
+        $('parameter-name').textContent = name;
+        $('sweep').textContent = `Sweep ${name.toLowerCase()}`;
+        [$('parameter').min, $('parameter').max] = range;
+        $('parameter').step = step;
+    }
+
     function update() {
         updateReadout();
-        $('location').value = location;
+        $('location').value = loading ? loading.name : location;
         $('auto-zoom').textContent = camera.isAutoZooming ? 'Stop zooming' : 'Auto zoom';
         $('auto-zoom').setAttribute('aria-pressed', String(camera.isAutoZooming));
         $('quick').textContent = camera.isAutoZooming ? 'Stop zooming' : 'Find a place';
         $('auto-turn').setAttribute('aria-pressed', String(turnsAlone));
         $('sweep').setAttribute('aria-pressed', String(sweep !== null));
-        $('power').value = object.power;
-        $('power-value').textContent = Number(object.power.toFixed(1));
+        updateParameter();
         $('palette').value = colors.custom ? CUSTOM : colors.palette;
         for (const id of Object.keys(DEFAULT_COLORS)) $(id).value = colors[id];
     }
@@ -129,7 +149,8 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
     }
 
     const link = () => writeLink({
-        settings: object,
+        kind: object.shader,
+        settings: { [settingName(object)]: object.parameter, julia: object.julia },
         place: camera.place,
         distance: camera.view.distance,
         aspect: innerWidth / innerHeight,
@@ -154,15 +175,51 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
         remember();
     };
 
-    function goTo(name) {
-        const shape = SHAPES[name] ?? SHAPES[FIRST_SHAPE];
-        const place = name in SHAPES ? startPlace() : placeNamed(name);
-        const isSame = object.power === shape.power && String(object.julia) === String(shape.julia ?? null);
+    // Changes to a shape, of any object. Returns whether it is another one than before.
+    function setShape(next, { parameter, julia = null }) {
+        const isSame = object === next && object.parameter === parameter && String(object.julia) === String(julia);
         sweep = null;
-        location = name;
-        object.power = shape.power;
-        object.julia = shape.julia ?? null;
-        camera.flyTo(place, { instantly: !isSame || calmMotion.matches });
+        object = next;
+        object.parameter = parameter;
+        object.julia = julia;
+        camera.setObject(object);
+        updateControl();
+        return !isSame;
+    }
+
+    // Loads `next` if it isn't the object shown already, and then calls `show`. Until then, the menu
+    // says `name`.
+    async function whenLoaded(next, name, show) {
+        const mine = next === object ? null : { name };
+        loading = mine;
+        $('loading').hidden = !loading;
+        if (mine) {
+            try {
+                await load(next);
+            } catch (error) {
+                console.error(error);
+                showError(`The ${next.name} could not be loaded. Check your connection and try again.`);
+                if (loading === mine) loading = null;
+            }
+            $('loading').hidden = !loading || loading === mine;
+            // Loading failed, or something else was picked in the meantime
+            if (loading !== mine) {
+                update();
+                return;
+            }
+            loading = null;
+        }
+        act(show)();
+    }
+
+    function goTo(name) {
+        const next = objects.find(({ shapes, places }) => name in shapes || name in places);
+        whenLoaded(next, name, () => {
+            const isNew = setShape(next, next.shapes[name] ?? next.shapes[firstShape(next)]);
+            const place = name in next.shapes ? startPlace() : placeFrom(next.places[name]);
+            location = name;
+            camera.flyTo(place, { instantly: isNew || calmMotion.matches });
+        });
     }
 
     function findAnother() {
@@ -172,10 +229,10 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
         camera.flyTo(place, { instantly: calmMotion.matches });
     }
 
-    function setPower(power) {
-        object.power = power;
+    function setParameter(parameter) {
+        object.parameter = parameter;
         camera.objectChanged();
-        if (location in PLACES) location = '';
+        if (location in object.places) location = '';
     }
 
     function setColors({ palette, custom, ...sliders }) {
@@ -190,31 +247,37 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
         }
     }
 
-    // Shows what a link says. Returns whether it is one.
-    function open(text, { instantly = false } = {}) {
+    // Shows what a link says. Returns whether it is one. The first one is shown before anything is
+    // loaded.
+    function open(text, { isFirst = false } = {}) {
         const shown = readLink(text);
-        if (!shown) return false;
-        const { place, aspect } = shown;
-        const power = clamp(shown.settings.power ?? SHAPES[FIRST_SHAPE].power, ...POWER_RANGE);
-        const { julia } = shown.settings;
-        const isSame = object.power === power && String(object.julia) === String(julia);
-        sweep = null;
-        object.power = power;
-        object.julia = julia;
-        const names = Object.keys(SHAPES).filter((name) => String(SHAPES[name].julia ?? null) === String(julia));
-        location = names.find((name) => SHAPES[name].power === power) ?? names[0] ?? FIRST_SHAPE;
-        setColors(shown.colors);
+        const next = shown && objects.find(({ shader }) => shader === shown.kind);
+        if (!next) return false;
+        const { settings, aspect } = shown;
+        const { shapes, control: { range } } = next;
+        const { julia } = settings;
+        const parameter = clamp(settings[settingName(next)] ?? shapes[firstShape(next)].parameter, ...range);
+        const names = Object.keys(shapes).filter((name) => String(shapes[name].julia ?? null) === String(julia));
+        const name = names.find((shape) => shapes[shape].parameter === parameter) ?? names[0] ?? firstShape(next);
 
-        const farthest = 4 * object.radius;
-        let { eye } = place;
-        // From a wide window to a narrow one, step back to see as much of the whole shape
-        if (aspect > 0 && object.distance(eye) > 0.3 * object.radius) {
-            const [here, there] = [startPlace(), camera.startPlace(aspect)].map((start) => length(start.eye));
-            eye = scaled(eye, Math.max(1, here / there));
-        }
-        if (length(eye) > farthest) eye = scaled(eye, farthest / length(eye));
-        eye = outside(object, eye, 0.02 * object.radius);
-        camera.flyTo({ ...place, eye }, { instantly: instantly || !isSame || calmMotion.matches });
+        const show = () => {
+            const isNew = setShape(next, { parameter, julia });
+            location = name;
+            setColors(shown.colors);
+
+            const farthest = 4 * object.radius;
+            let { eye } = shown.place;
+            // From a wide window to a narrow one, step back to see as much of the whole shape
+            if (aspect > 0 && object.distance(eye) > 0.3 * object.radius) {
+                const [here, there] = [startPlace(), camera.startPlace(aspect)].map((start) => length(start.eye));
+                eye = scaled(eye, Math.max(1, here / there));
+            }
+            if (length(eye) > farthest) eye = scaled(eye, farthest / length(eye));
+            eye = outside(object, eye, 0.02 * object.radius);
+            camera.flyTo({ ...shown.place, eye }, { instantly: isFirst || isNew || calmMotion.matches });
+        };
+        if (isFirst) show();
+        else whenLoaded(next, name, show);
         return true;
     }
 
@@ -250,11 +313,12 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
         const button = $('save-image');
         const size = $('image-size').selectedOptions[0].text.replaceAll(' ', '').replace('×', 'x');
         const { signal } = saving;
+        const kind = object.shader;
         const progress = (share) => { button.textContent = `Cancel (${Math.floor(share * 100)}%)`; };
         progress(0);
         try {
             const image = await takePicture({ scale: Number($('image-size').value), signal, progress });
-            if (image) download(image, `mandelbulb-${size}.png`);
+            if (image) download(image, `${kind}-${size}.png`);
         } catch (error) {
             console.error(error);
             showError('The image could not be saved. Try a smaller size.');
@@ -264,17 +328,18 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
     }
 
     function placeName() {
-        if (location in PLACES) return location;
+        if (location in object.places) return location;
         return location && camera.isFarAway ? location : describeZoom(camera.magnification);
     }
 
-    const reset = () => goTo(location in SHAPES ? location : FIRST_SHAPE);
+    const reset = () => goTo(location in object.shapes ? location : firstShape(object));
     const toggleAutoZoom = () => camera.toggleAutoZoom(Number($('zoom-speed').value));
 
-    for (const [label, names] of [['Whole shapes', Object.keys(SHAPES)], ['Places', Object.keys(PLACES)]]) {
+    const groups = objects.flatMap(({ name, shapes, places }) => [[name, shapes], [`${name} places`, places]]);
+    for (const [label, entries] of groups) {
         const group = document.createElement('optgroup');
         group.label = label;
-        group.append(...names.map((name) => new Option(name)));
+        group.append(...Object.keys(entries).map((name) => new Option(name)));
         $('location').append(group);
     }
     const elsewhere = new Option('Somewhere else', '');
@@ -284,9 +349,8 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
     const custom = new Option(CUSTOM);
     custom.hidden = true;
     $('palette').append(custom);
-    [$('power').min, $('power').max] = POWER_RANGE;
 
-    $('location').addEventListener('change', (event) => act(() => goTo(event.target.value))());
+    $('location').addEventListener('change', (event) => goTo(event.target.value));
     $('auto-zoom').addEventListener('click', act(toggleAutoZoom));
     $('find-place').addEventListener('click', act(findAnother));
     $('quick').addEventListener('click', act(() => (camera.isAutoZooming ? camera.stop() : findAnother())));
@@ -294,17 +358,17 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
         if (camera.isAutoZooming || camera.isTurning || camera.isFlying) camera.stop();
         camera.zoom(-1.4);
     }));
-    $('reset').addEventListener('click', act(reset));
+    $('reset').addEventListener('click', reset);
     $('zoom-speed').addEventListener('change', (event) => camera.setAutoZoomSpeed(Number(event.target.value)));
 
-    $('power').addEventListener('input', (event) => act(() => {
+    $('parameter').addEventListener('input', (event) => act(() => {
         sweep = null;
         if (!camera.isTurning) camera.stop();
-        setPower(Number(event.target.value));
+        setParameter(Number(event.target.value));
     })());
     $('sweep').addEventListener('click', act(() => {
-        const [low, high] = POWER_RANGE.map(Math.log);
-        const share = clamp((Math.log(object.power) - low) / (high - low), 0, 1);
+        const [low, high] = object.control.range.map(Math.log);
+        const share = clamp((Math.log(object.parameter) - low) / (high - low), 0, 1);
         sweep = sweep === null ? Math.acos(1 - 2 * share) : null;
     }));
     $('auto-turn').addEventListener('click', act(() => {
@@ -338,9 +402,8 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
     $('save-image').addEventListener('click', saveImage);
     addEventListener('resize', updateSizes);
     updateSizes();
-    const openHere = (text) => act(() => open(text))();
-    setupSavedPlaces(() => ({ name: placeName(), link: link(), picture: thumbnail() }), openHere);
-    addEventListener('hashchange', () => openHere(window.location.hash));
+    setupSavedPlaces(() => ({ name: placeName(), link: link(), picture: thumbnail() }), open);
+    addEventListener('hashchange', () => open(window.location.hash));
 
     $('toggle-help').addEventListener('click', () => {
         const help = $('help');
@@ -354,19 +417,25 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
     new ResizeObserver(changed).observe($('panel'));
     if (matchMedia('(max-width: 600px), (max-height: 500px)').matches) setCollapsed(true);
 
-    if (!open(window.location.hash, { instantly: true })) {
+    if (!open(window.location.hash, { isFirst: true })) {
         camera.flyTo(startPlace(), { instantly: true });
         if (turnsAlone) camera.startTurning();
     }
+    updateControl();
     update();
 
     return {
+        /** The object shown. */
+        get object() {
+            return object;
+        },
+
         /** What `setupInput` needs from the menu. */
         toggleAutoZoom: act(toggleAutoZoom),
         findPlace: act(findAnother),
-        reset: act(reset),
+        reset,
         wandered() {
-            if (location in PLACES) location = '';
+            if (location in object.places) location = '';
             update();
             remember();
         },
@@ -383,11 +452,10 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
         step(seconds) {
             if (sweep === null) return false;
             sweep += SWEEP_SPEED * seconds;
-            // The same factor per step, as the lower powers change the shape more
-            const [low, high] = POWER_RANGE;
-            setPower(low * (high / low) ** ((1 - Math.cos(sweep)) / 2));
-            $('power').value = object.power;
-            $('power-value').textContent = Number(object.power.toFixed(1));
+            // The same factor per step, as the lower values change the shape more
+            const [low, high] = object.control.range;
+            setParameter(low * (high / low) ** ((1 - Math.cos(sweep)) / 2));
+            updateParameter();
             return true;
         },
 
@@ -404,8 +472,6 @@ export function setupPanel(object, camera, { changed, thumbnail, sizes, takePict
         /** What the shader needs besides the camera. */
         get settings() {
             return {
-                power: object.power,
-                julia: object.julia,
                 palette: colors.custom ?? PALETTES[colors.palette],
                 color_scale: colors.density,
                 color_offset: colors.shift,

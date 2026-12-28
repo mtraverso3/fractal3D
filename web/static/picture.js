@@ -38,7 +38,7 @@ export function pictureSizes({ clientWidth, clientHeight }) {
  * it as a PNG, or null once `signal` is aborted. It is put together from parts as large as the
  * canvas, so it takes no more graphics memory. `progress(share)` is called along the way.
  */
-export async function takePicture({ canvas, source, view, settings, scale, signal, progress }) {
+export async function takePicture({ canvas, shader, source, view, settings, scale, signal, progress }) {
     // Has to be in the page to have a size, but isn't seen there
     const part = document.createElement('canvas');
     part.style.cssText = `position: fixed; visibility: hidden; pointer-events: none;
@@ -46,15 +46,15 @@ export async function takePicture({ canvas, source, view, settings, scale, signa
     document.body.append(part);
     let renderer = null;
     try {
-        renderer = new Renderer(part, source);
-        await renderer.compile();
+        renderer = new Renderer(part);
+        await renderer.load(shader, source);
         const picture = document.createElement('canvas');
         const context = picture.getContext('2d');
         const quality = Math.max(settings.quality, 1);
         for (let i = 0; i < scale ** 2; i++) {
             const [column, row] = [i % scale, Math.floor(i / scale)];
             const center = [scale / 2 - column, scale / 2 - row, scale];
-            renderer.draw({ ...view, center }, { ...settings, quality }, false);
+            renderer.draw(shader, { ...view, center }, { ...settings, quality }, false);
             while (renderer.isRefining) {
                 progress((i + renderer.progress) / scale ** 2);
                 await nextFrame();

@@ -1,9 +1,7 @@
 import {
     add, clamp, cross, dot, length, mix, normalized, scaled, smoothstep, subtract, turned,
 } from './vector.js';
-import {
-    CLOSEST, angleBetween, awayFrom, axes, hit, lifted, moved, outside, wayOut,
-} from './surface.js';
+import { angleBetween, awayFrom, axes, hit, lifted, moved, outside, wayOut } from './surface.js';
 
 export const FOCAL_LENGTH = 1.5;
 
@@ -24,9 +22,8 @@ const GLIDE_FRICTION = 4.5;
 const MOST_ZOOM_AHEAD = 3;
 
 /**
- * A camera that flies around `object`: anything with a `radius`, a `start` direction and a
- * `distance(point)` to its surface. Its speed follows the distance to the surface, which it never
- * passes. Positions are in 64 bits.
+ * A camera that flies around `object`, one of those in objects.js. Its speed follows the distance
+ * to the surface, which it never passes. Positions are in 64 bits.
  */
 export function createCamera(object) {
     let eye;
@@ -125,7 +122,7 @@ export function createCamera(object) {
         }
         const offset = subtract(spot, eye);
         const left = length(offset);
-        if (left < CLOSEST * 2.5 || distance() < CLOSEST * 1.2) return false;
+        if (left < object.closest * 2.5 || distance() < object.closest * 1.2) return false;
         const before = eye;
         move(scaled(offset, 1 - Math.exp(-zoom)), left * 0.05);
         const towards = normalized(subtract(spot, eye));
@@ -174,7 +171,7 @@ export function createCamera(object) {
         if (!path) return null;
         const sizes = path.slice(1).map((point, i) => length(subtract(point, path[i])));
         const whole = sizes.reduce((sum, size) => sum + size, 0);
-        const start = Math.max(object.distance(from) * 3, CLOSEST);
+        const start = Math.max(object.distance(from) * 3, object.closest);
         const growth = Math.log(1 + whole / start);
         const at = (share) => {
             let left = start * (Math.exp(growth * share) - 1);
@@ -299,7 +296,7 @@ export function createCamera(object) {
         },
 
         get atClosest() {
-            return distance() < CLOSEST * 6;
+            return distance() < object.closest * 6;
         },
 
         get isAutoZooming() {
@@ -327,6 +324,12 @@ export function createCamera(object) {
 
         flyTo,
         stop,
+
+        /** Continues with another object. The camera needs a new place there, see `flyTo`. */
+        setObject(next) {
+            stop();
+            object = next;
+        },
 
         /** The direction of a point of the view, in halves of its height from its middle. */
         ray: (u, v) => normalized(add(add(scaled(forward, FOCAL_LENGTH), right, u), up, v)),
@@ -397,7 +400,7 @@ export function createCamera(object) {
 
         /** Flies with keys: forward and right, and turning right and up, each from -1 to 1. */
         fly({ ahead: along, side, yaw, pitch }, seconds) {
-            const step = clamp(distance(), CLOSEST, object.radius) * 2 * seconds;
+            const step = clamp(distance(), object.closest, object.radius) * 2 * seconds;
             move(add(scaled(forward, along * step), right, side * step), distance() * 0.4);
             spin(up, -yaw * seconds);
             spin(right, pitch * seconds);

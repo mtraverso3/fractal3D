@@ -49,7 +49,11 @@ jobs:
 
       # The desktop app only compiles its shader when it runs, so cargo never sees its errors
       - name: Shaders
-        run: for shader in assets/shaders/*.wgsl; do naga "$shader"; done
+        run: |
+          for object in assets/shaders/objects/*.wgsl; do
+            cat assets/shaders/scene.wgsl "$object" > object.wgsl
+            naga object.wgsl
+          done
 
       - name: Test
         run: node --test web/tests/*.mjs

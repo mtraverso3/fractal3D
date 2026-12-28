@@ -24,7 +24,8 @@ The page at [fractal.mtraverso.net](https://fractal.mtraverso.net) uses the same
 ## Notable files
 - `src/main.rs` — shader setup/bootstrap code
 - `web/static/` — web page
-- `assets/shaders/mandelbulb.wgsl` — shader fragment code
+- `assets/shaders/scene.wgsl` — shader code that all objects share
+- `assets/shaders/objects/` — the formula of each object
 - `example/` — example outputs
 
 ## Example Output
