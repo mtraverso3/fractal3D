@@ -35,6 +35,21 @@ jobs:
       - name: Install system dependencies
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
 
+      # The shader is only compiled when the app runs, so cargo never sees its errors.
+      # naga matches the version Bevy uses, and GLSL ES 3.00 is what WebGL2 gets.
+      - name: Read naga version
+        id: versions
+        run: echo "naga=$(grep -A1 '^name = "naga"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
+
+      - name: Install naga
+        run: cargo install naga-cli --version "${{ steps.versions.outputs.naga }}" --locked
+
+      - name: Shader
+        run: |
+          naga assets/shaders/mandelbulb.wgsl
+          naga assets/shaders/mandelbulb.wgsl "$RUNNER_TEMP/mandelbulb.frag" \
+            --profile es300 --entry-point fragment --shader-stage fragment
+
       - name: Format
         run: cargo fmt --check
 
@@ -132,3 +147,30 @@ jobs:
           else
             gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
           fi
+
+  # Ships the build that was just checked. Runs on main are never cancelled midway, and
+  # the workflow's concurrency group keeps two deploys from overlapping.
+  deploy:
+    needs: [lint, web]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://fractal.mtraverso.net
+    steps:
+      # Only the wrangler config is needed here
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: wrangler.jsonc
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: dist
+
+      - uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
