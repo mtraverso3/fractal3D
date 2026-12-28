@@ -4,9 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Mandelbulb</title>
-    <meta name="description" content="A real-time ray-marched Mandelbulb. Fly down to its surface, right in your browser.">
+    <meta name="description" content="A real-time ray-marched Mandelbulb and Mandelbox. Fly down to their surface, right in your browser.">
     <meta property="og:title" content="Mandelbulb">
-    <meta property="og:description" content="A real-time ray-marched Mandelbulb. Fly down to its surface, right in your browser.">
+    <meta property="og:description" content="A real-time ray-marched Mandelbulb and Mandelbox. Fly down to their surface, right in your browser.">
     <meta property="og:url" content="https://fractal.mtraverso.net/">
     <meta property="og:type" content="website">
     <meta property="og:image" content="https://fractal.mtraverso.net/og.jpg">
@@ -19,6 +19,7 @@
     <link rel="modulepreload" href="eye-orbit.js">
     <link rel="modulepreload" href="input.js">
     <link rel="modulepreload" href="link.js">
+    <link rel="modulepreload" href="mandelbox.js">
     <link rel="modulepreload" href="mandelbulb.js">
     <link rel="modulepreload" href="objects.js">
     <link rel="modulepreload" href="pace.js">
@@ -32,7 +33,7 @@
     <link rel="preload" href="mandelbulb.frag" as="fetch" crossorigin>
 </head>
 <body>
-    <canvas id="view" aria-label="Mandelbulb view"></canvas>
+    <canvas id="view" aria-label="3D view"></canvas>
     <p id="loading">Loading…</p>
 
     <aside id="panel">

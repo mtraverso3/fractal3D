@@ -86,7 +86,8 @@ export function createMandelbulb() {
         shader: 'mandelbulb',
         shapes: SHAPES,
         places: PLACES,
-        control: { name: 'Power', range: [1, 16], step: 0.05 },
+        control: { name: 'Power', rangeAt: () => [1, 16], step: 0.05 },
+        iterations: 40,
         closest: 2e-11,
         start: [0.42, -0.4, -1],
 

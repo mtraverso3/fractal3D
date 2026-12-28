@@ -24,6 +24,14 @@ test('links lead back to the same view', () => {
     }
 });
 
+test('links to another object name it, with its own setting', () => {
+    const box = OBJECTS.find(({ shader }) => shader === 'mandelbox');
+    const link = writeLink({ ...viewOf('Canyon'), kind: box.shader, settings: { scale: -1.5, julia: null } });
+    const { kind, settings } = readLink(link);
+    assert.equal(kind, 'mandelbox');
+    assert.deepEqual(settings, { scale: -1.5 });
+});
+
 test('positions keep enough digits at any depth', () => {
     const eye = [0.123456789012345, -1.0987654321, 1e-9];
     for (const distance of [1, 1e-4, 1e-11]) {
