@@ -11,11 +11,12 @@ void main() {
     gl_Position = vec4(position * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-// Colors past white would leave jagged edges around highlights when averaging
+// Colors past white would leave jagged edges around highlights when averaging. Alpha isn't a color,
+// but how far the rays of a pixel can skip ahead.
 const CLAMPED = `
 void main() {
     draw_fragment();
-    _fs2p_location0 = clamp(_fs2p_location0, 0.0, 1.0);
+    _fs2p_location0.rgb = clamp(_fs2p_location0.rgb, 0.0, 1.0);
 }`;
 
 const SHOW_VERTEX = `#version 300 es
@@ -63,6 +64,9 @@ export class Renderer {
     // Images of the scene: one for moving views, using only part of it, and one for still ones
     #rough;
     #fine;
+    // The first sample of a still view, where the others look up how far they can skip ahead
+    #first;
+    #empty;
     #pace = createPace();
     #movedAt = 0;
     #samples = SAMPLES;
@@ -120,6 +124,9 @@ export class Renderer {
         this.#findFields();
         this.#rough = this.#createImage();
         this.#fine = this.#createImage();
+        this.#first = this.#createImage();
+        this.#empty = this.#createImage();
+        this.#resizeImage(this.#empty, 1, 1);
         this.#tiles = [];
     }
 
@@ -141,6 +148,11 @@ export class Renderer {
         gl.uniformBlockBinding(program, 0, 0);
     }
 
+    get #hasFloats() {
+        const gl = this.#gl;
+        return gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
+    }
+
     #createImage() {
         const gl = this.#gl;
         const texture = gl.createTexture();
@@ -158,8 +170,7 @@ export class Renderer {
     #resizeImage(image, width, height) {
         if (image.width === width && image.height === height) return;
         const gl = this.#gl;
-        const hasFloats = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
-        const [format, type] = hasFloats ? [gl.RGBA16F, gl.HALF_FLOAT] : [gl.SRGB8_ALPHA8, gl.UNSIGNED_BYTE];
+        const [format, type] = this.#hasFloats ? [gl.RGBA16F, gl.HALF_FLOAT] : [gl.SRGB8_ALPHA8, gl.UNSIGNED_BYTE];
         gl.bindTexture(gl.TEXTURE_2D, image.texture);
         gl.texImage2D(gl.TEXTURE_2D, 0, format, width, height, 0, gl.RGBA, type, null);
         Object.assign(image, { width, height });
@@ -176,6 +187,7 @@ export class Renderer {
         const size = [width, height].map((length) => Math.max(1, Math.round(length * Math.min(quality, 1))));
         this.#resizeImage(this.#rough, ...size);
         this.#resizeImage(this.#fine, ...size);
+        this.#resizeImage(this.#first, ...size);
         return size;
     }
 
@@ -191,8 +203,9 @@ export class Renderer {
         gl.bufferData(gl.UNIFORM_BUFFER, this.#block, gl.DYNAMIC_DRAW);
     }
 
-    #drawScene(image, width, height, shift) {
+    #drawScene(image, width, height, shift, first = this.#empty) {
         const gl = this.#gl;
+        gl.bindTexture(gl.TEXTURE_2D, first.texture);
         gl.bindFramebuffer(gl.FRAMEBUFFER, image.framebuffer);
         gl.viewport(0, 0, width, height);
         gl.useProgram(this.#scene.program);
@@ -240,15 +253,24 @@ export class Renderer {
         this.#sample = 0;
         if (isMoving) return;
 
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.#rough.framebuffer);
-        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.#fine.framebuffer);
-        gl.blitFramebuffer(0, 0, width, height, 0, 0, ...size, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+        this.#copy(this.#rough, this.#fine, width, height);
         // At full size, this already is the first sample
-        if (this.#pace.share === 1) this.#sample = 1;
+        if (this.#pace.share === 1) {
+            this.#sample = 1;
+            this.#copy(this.#fine, this.#first);
+        }
         this.#samples = Math.round(SAMPLES * quality ** 2);
         this.#budget = createBudget(width * height, TILE ** 2, size[0] * size[1]);
         this.#refinedAt = 0;
         this.#startSample(center);
+    }
+
+    // Copies the part of `from` that the scene covers to all of `to`
+    #copy(from, to, width = from.width, height = from.height) {
+        const gl = this.#gl;
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from.framebuffer);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.framebuffer);
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, to.width, to.height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
     }
 
     // Lists the tiles of a sample, those closest to the middle of the view last
@@ -282,15 +304,18 @@ export class Renderer {
             gl.blendColor(0, 0, 0, 1 / (this.#sample + 1));
             gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
         }
+        // Without float images, alpha is too coarse
+        const first = this.#sample && this.#hasFloats ? this.#first : this.#empty;
         for (let { pixels } = this.#budget; pixels > 0 && this.#tiles.length; pixels -= TILE ** 2) {
             gl.scissor(...this.#tiles.pop(), TILE, TILE);
-            this.#drawScene(this.#fine, width, height, sampleShift(this.#sample));
+            this.#drawScene(this.#fine, width, height, sampleShift(this.#sample), first);
         }
         gl.disable(gl.BLEND);
         gl.disable(gl.SCISSOR_TEST);
         this.#present(this.#fine, width, height);
 
         if (!this.#tiles.length) {
+            if (!this.#sample) this.#copy(this.#fine, this.#first);
             this.#sample++;
             this.#startSample();
         }
