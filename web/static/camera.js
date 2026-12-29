@@ -19,6 +19,13 @@ const USUAL_REACH = 14;
 // distance does
 const NEAR = [0.01, 0.1];
 
+// A zoom that gets less far than this share of the way it should looks for another spot
+const BLOCKED = 0.3;
+// Cosine of the angle from the middle that is in view in any window
+const IN_VIEW = 0.85;
+// Rays that cover the view, as `ray` takes them
+const VIEW_RAYS = [-0.75, -0.25, 0.25, 0.75].flatMap((v) => [-1.2, -0.6, 0, 0.6, 1.2].map((u) => [u, v]));
+
 // Seconds until turning by itself is at full speed
 const TURN_EASING = 1.5;
 
@@ -40,6 +47,7 @@ export function createCamera(object) {
     // What is left of a zoom, in natural logarithms, and the spot it goes to
     let zoomLeft = 0;
     let spot = null;
+    let isBlocked = false;
     // The way back out: points to fly through, where to look, and how far a zoom goes
     let exit = null;
     let glide = null;
@@ -81,13 +89,11 @@ export function createCamera(object) {
         const near = 1 - smoothstep(...NEAR.map(Math.log), Math.log(estimate / object.radius));
         let sum = 0;
         let count = 0;
-        for (let v = -0.75; near > 0 && v < 1; v += 0.5) {
-            for (let u = -1.2; u < 1.5; u += 0.6) {
-                const t = hit(object, eye, camera.ray(u, v), 0.03);
-                if (!t) continue;
-                sum += estimate / t;
-                count++;
-            }
+        for (const [u, v] of near > 0 ? VIEW_RAYS : []) {
+            const t = hit(object, eye, camera.ray(u, v), 0.03);
+            if (!t) continue;
+            sum += estimate / t;
+            count++;
         }
         const further = count > 0 ? Math.max(1, count / sum / USUAL_REACH) : 1;
         return Math.min(2.5 * estimate * further ** near, 1.5);
@@ -139,6 +145,18 @@ export function createCamera(object) {
         level(0.02);
     }
 
+    // What is closest to the camera, if possible of what is in view
+    function nearestSpot() {
+        const down = scaled(awayFrom(object, eye), -1);
+        const isInView = dot(down, forward) > IN_VIEW;
+        let nearest = null;
+        for (const direction of isInView ? [down] : VIEW_RAYS.map(([u, v]) => camera.ray(u, v))) {
+            const t = hit(object, eye, direction, 0.01);
+            if (t !== null && !(nearest?.t < t)) nearest = { t, direction };
+        }
+        return nearest && add(eye, nearest.direction, nearest.t);
+    }
+
     // Flies towards the spot by a share of the distance to it, so it never gets past it
     function flyIn(zoom, direction) {
         exit = null;
@@ -146,16 +164,24 @@ export function createCamera(object) {
             const t = hit(object, eye, direction);
             spot = t === null ? scaled(normalized(eye), object.radius * 0.8) : add(eye, direction, t);
         }
+        // With this much room around the camera, nothing is left at the spot
+        if (length(subtract(spot, eye)) < distance() * 0.02) spot = nearestSpot() ?? spot;
         const offset = subtract(spot, eye);
         const left = length(offset);
         if (left < object.closest * 2.5 || distance() < object.closest * 1.2) return false;
         const before = eye;
-        move(scaled(offset, 1 - Math.exp(-zoom)), left * 0.05);
+        // Where the estimate is far too short, room to the sides would block the way
+        const room = Math.min(left * 0.05, distance() * Math.exp(-2 * zoom));
+        move(scaled(offset, 1 - Math.exp(-zoom)), room);
         const towards = normalized(subtract(spot, eye));
         // More of the surface comes out from up close, so the spot moves a little
         const t = hit(object, eye, towards, 1e-4);
         if (t !== null) spot = add(eye, towards, t);
-        return length(subtract(eye, before)) > left * zoom * 1e-3;
+        const share = length(subtract(eye, before)) / (left * zoom);
+        // Something next to the way there is in the way, so go on to that instead
+        if (share < BLOCKED && !isBlocked) spot = nearestSpot() ?? spot;
+        isBlocked = share < BLOCKED;
+        return share > 1e-3;
     }
 
     function flyOut(zoom) {
