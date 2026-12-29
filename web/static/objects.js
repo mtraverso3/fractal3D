@@ -25,7 +25,7 @@ export const OBJECTS = [createMandelbulb(), createMandelbox()];
 
 // Uniforms of the shader that the menu has no control for
 const SHADER_DEFAULTS = {
-    ray_steps: 220,
+    ray_steps: 700,
     max_dist: 20,
     detail: 1,
     step_factor: 1,

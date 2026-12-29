@@ -1,16 +1,37 @@
 // The build adds this to the shader of each object
 
-// The first sample of the same view, with `clear_until` as alpha. A single pixel of 0 for none.
+// An image whose alpha tells how far rays can skip ahead, as `pack_distance` has it: the same view
+// with one ray for each block of pixels, or its first sample. A single pixel of 0 for none.
 @group(2) @binding(1)
-var first: texture_2d<f32>;
+var ahead: texture_2d<f32>;
 
-// One of several samples per pixel. Later ones start where the ray of the first one had room left
+struct Pass {
+    ray_width: f32,         // like in scene.wgsl
+    ahead_share: f32,       // the size of `ahead` as a share of this image
+};
+
+@group(2) @binding(3)
+var<uniform> drawing: Pass;
+
+// Distances go from 1e-11 to 4, but the image has 16 bit numbers. These keep 3 digits of any of them.
+fn pack_distance(t: f32) -> f32 {
+    // a bit less, as the image may round it up
+    return 0.999 * pow(t / material.surface_distance, 0.25);
+}
+
+fn unpack_distance(packed: f32) -> f32 {
+    let squared = packed * packed;
+    return squared * squared * material.surface_distance;
+}
+
+// One of several samples per pixel
 @fragment
 fn fragment_sample(in: VertexOutput) -> @location(0) vec4<f32> {
-    let pixel = min(vec2<u32>(in.clip_position.xy), textureDimensions(first) - 1u);
-    let start = textureLoad(first, pixel, 0).a;
+    let pixel = min(vec2<u32>(in.clip_position.xy * drawing.ahead_share), textureDimensions(ahead) - 1u);
+    let start = unpack_distance(textureLoad(ahead, pixel, 0).a);
+    ray_width = drawing.ray_width;
+
     let aspect = material.resolution.x / material.resolution.y;
     let col = render_ray((in.uv * 2.0 - 1.0) * vec2<f32>(aspect, 1.0), start);
-    // a bit less, as the image may round it up
-    return vec4<f32>(max(col, vec3<f32>(0.0)), 0.999 * clear_until);
+    return vec4<f32>(max(col, vec3<f32>(0.0)), pack_distance(clear_until));
 }
