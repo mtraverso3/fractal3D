@@ -31,8 +31,25 @@ test('a very slow device stops at the smallest size', () => {
 
 test('a pause does not count', () => {
     const pace = createPace();
-    pace.frame(60000);
-    assert.equal(pace.share, 0.6);
+    const { share } = pace;
+    for (let i = 0; i < 5; i++) pace.frame(60000);
+    assert.equal(pace.share, share);
+});
+
+test('hiccups do not make the view small', () => {
+    const pace = createPace();
+    run(8, 200, 60, pace);
+    for (let i = 0; i < 40; i++) {
+        pace.frame(100);
+        pace.frame(50);
+        run(8, 60, 60, pace);
+        assert.equal(pace.share, 1);
+    }
+});
+
+test('a device that could show few frames at a good size does not go far below it', () => {
+    const { share } = run(110, 1200);
+    assert.equal(share, 0.5);
 });
 
 test('a browser that shows 30 frames per second does not make the view small', () => {
