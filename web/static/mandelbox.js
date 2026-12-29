@@ -1,3 +1,4 @@
+import { boxOrbit } from './box-orbit.js';
 import { length, scaled } from './vector.js';
 
 // These have to be the same in the shader, which explains them
@@ -58,6 +59,9 @@ const clampToFold = (x) => {
     return x < -1 ? -2 - x : x;
 };
 
+// How many times larger the box is before it is resized
+const unitOf = (scale) => (scale > 0 ? (2 * (scale + 1)) / (scale - 1) : 2) / HALF_WIDTH;
+
 /** The Mandelbox, see objects.js. Scales between -1 and 1 make no box. */
 export function createMandelbox() {
     return {
@@ -68,7 +72,7 @@ export function createMandelbox() {
         control: { name: 'Scale', rangeAt: (scale) => (scale < 0 ? [-3, -1.3] : [1.3, 3]), step: 0.01 },
         // Near a scale of 1, each one adds little detail
         iterations: 120,
-        closest: 1e-4,
+        closest: 2e-11,
         isHollow: true,
         start: [0.55, -0.4, -1],
         radius: Math.sqrt(3) * HALF_WIDTH,
@@ -78,7 +82,7 @@ export function createMandelbox() {
 
         distance(point) {
             const { parameter: scale } = this;
-            const unit = (scale > 0 ? (2 * (scale + 1)) / (scale - 1) : 2) / HALF_WIDTH;
+            const unit = unitOf(scale);
             const constant = scaled(point, unit);
             const center = scaled(constant, 1 / (scale + 1));
             const halfWidth = (2 * Math.abs(scale)) / (Math.abs(scale) - 1);
@@ -102,6 +106,15 @@ export function createMandelbox() {
             const distance = this.distance(point);
             // Like `reach` in the shader
             return { distance, room: this.parameter < 0 ? 0.9 * distance : distance };
+        },
+
+        closeUp: {
+            shader: 'mandelbox-close-up',
+            below: 1e-4,
+        },
+        closeUpUniforms({ eye, size }) {
+            const { parameter: scale } = this;
+            return boxOrbit(eye, { scale, unit: unitOf(scale), viewSize: size });
         },
     };
 }

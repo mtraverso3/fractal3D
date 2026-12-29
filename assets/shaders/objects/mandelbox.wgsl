@@ -19,6 +19,18 @@ fn natural_half_width(scale: f32) -> f32 {
     return select(2.0, 2.0 * (scale + 1.0) / (scale - 1.0), scale > 0.0);
 }
 
+// Where the iterations of a point are
+struct Orbit { z: vec3<f32>, dr: f32, traps: Traps };
+
+// Very close to the surface, the web version starts from web/close-ups/mandelbox.wgsl instead
+#ifndef CLOSE_UP
+// Where the iterations start for p, which is relative to the eye. `unit` is how many times larger
+// the box is before it is resized.
+fn start_orbit(p: vec3<f32>, unit: f32, max_dr: f32) -> Orbit {
+    return Orbit((material.eye + p) * unit, 1.0, Traps(1e20, 1e20));
+}
+#endif
+
 fn map_full(p: vec3<f32>, max_dr: f32) -> Sample {
     let scale = material.parameter;
     let unit = natural_half_width(scale) / HALF_WIDTH;
@@ -31,9 +43,10 @@ fn map_full(p: vec3<f32>, max_dr: f32) -> Sample {
     // how fast the center moves with the sample point
     let drift = 1.0 / abs(scale + 1.0);
 
-    var z = c;
-    var dr = 1.0;
-    var traps = Traps(1e20, 1e20);
+    let start = start_orbit(p, unit, max_dr);
+    var z = start.z;
+    var dr = start.dr;
+    var traps = start.traps;
     var dist = 0.0;
 
     for (var i = 0u; i < material.iterations; i++) {
