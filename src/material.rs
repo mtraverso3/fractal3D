@@ -132,7 +132,7 @@ impl MandelbulbMaterial {
         let mut material = Self {
             resolution,
             power: 8.0,
-            ray_steps: 220,
+            ray_steps: 440,
             iterations: 40,
             max_dist: 20.0,
             detail: 1.0,

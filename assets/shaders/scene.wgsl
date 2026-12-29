@@ -54,6 +54,12 @@ const MIN_THRESHOLD: f32 = 1e-6;
 // Rays step this much further than what is known to be free, and go back when it was too far
 const OVERSTEP: f32 = 1.4;
 
+// How many pixels a ray stands for, across. With more than one it only finds `clear_until`, for all
+// of them. Only the web version changes this, see web/sample.wgsl.
+var<private> ray_width: f32 = 1.0;
+// Which way the current ray goes, for objects whose `reach` depends on it
+var<private> ray_direction: vec3<f32>;
+
 struct Sample {
     dist: f32,      // estimated distance to the surface
     reach: f32,     // how many times `dist` a ray can go without passing through the surface
@@ -220,6 +226,7 @@ fn shade_hit(rd: vec3<f32>, t: f32, pixel: f32) -> vec3<f32> {
 fn render_ray(uv: vec2<f32>, start: f32) -> vec3<f32> {
     clear_until = 0.0;
     let rd = rotate_vector_inverse(normalize(vec3<f32>(uv, FOCAL_LENGTH)), material.camera_rotation);
+    ray_direction = rd;
     let pixel = 2.0 / (material.resolution.y * FOCAL_LENGTH * material.detail);
 
     // Rays only need to be followed inside of the bounding sphere
@@ -233,8 +240,8 @@ fn render_ray(uv: vec2<f32>, start: f32) -> vec3<f32> {
     clear_until = t;
     var is_clear = true;
 
-    // Not much is left to skip when starting close to the surface
-    var overstep = select(OVERSTEP, 1.0, start > 0.0);
+    // Rays for many pixels have to be sure
+    var overstep = select(OVERSTEP, 1.0, ray_width > 1.0);
     var last_dist = 0.0;
     var last_step = 0.0;
     var last_thresholds = 1.0;
@@ -253,22 +260,24 @@ fn render_ray(uv: vec2<f32>, start: f32) -> vec3<f32> {
             continue;
         }
 
-        if (dist < threshold) {
+        if (dist < threshold && ray_width == 1.0) {
             return shade_hit(rd, refine_hit(rd, t, last_step, last_thresholds, dist / threshold, pixel), pixel);
         }
 
-        is_clear = is_clear && dist * here.reach > 2.0 * threshold * material.detail;
-        if (is_clear) { clear_until = t; }
+        // Half the diagonal of the pixels, and some more as samples are shifted a bit
+        is_clear = is_clear && dist * here.reach > (0.75 * ray_width + 1.25) * threshold * material.detail;
+        if (is_clear) { clear_until = t; } else if (ray_width > 1.0) { break; }
 
         // Stop half a threshold short
         last_dist = (dist - 0.5 * threshold) * here.reach * material.step_factor;
-        last_step = last_dist * overstep;
         last_thresholds = dist / threshold;
+        // Just above the surface, longer steps could miss thin parts of it
+        last_step = last_dist * select(1.0, overstep, last_thresholds > 1.5);
         t += last_step;
     }
 
     // Rays that skim along the surface can run out of steps right next to it
-    if (t < end && last_dist < 30.0 * hit_threshold(t, pixel)) { return shade_hit(rd, t, pixel); }
+    if (ray_width == 1.0 && t < end && last_dist < 30.0 * hit_threshold(t, pixel)) { return shade_hit(rd, t, pixel); }
     return background(rd);
 }
 

@@ -9,13 +9,34 @@ const REACH: f32 = 1.4;
 // `dr` assumes that an iteration stretches space equally in all directions. It stretches it around
 // the z axis by `sin(power * theta) / sin(theta)` times as much, often far more near the poles, and
 // rays would jump through thin folds there. `stretch` is the product of the mean squares of that
-// over the three directions. The surface itself still follows `dr` alone.
+// over the three directions, and the length of `along` how much it is in the direction of the ray.
+// The surface itself still follows `dr` alone.
 fn mean_stretch(around: f32) -> f32 {
     return (2.0 + around * around) / 3.0;
 }
 
-fn reach(stretch: f32) -> f32 {
-    return REACH * clamp(pow(min(stretch, 1e30), -0.35), 0.01, 1.0);
+// `along` after an iteration, in proportion to how much that grows `dr`. `xy` is the direction of
+// z from the axis, `rho` far. The iteration turns z to `theta` from the axis and `phi` around it,
+// both as (cos, sin).
+fn turn(along: vec3<f32>, z: vec3<f32>, r: f32, rho: f32, xy: vec2<f32>, theta: vec2<f32>, phi: vec2<f32>, around: f32) -> vec3<f32> {
+    let out = dot(along.xy, xy);
+    let up = vec2<f32>(along.z * z.z + out * rho, out * z.z - along.z * rho) / max(r, 1e-30);
+    let turned = complex_multiply(up, theta);
+    let aside = (along.y * xy.x - along.x * xy.y) * around;
+    return vec3<f32>(turned.y * phi + aside * vec2<f32>(-phi.y, phi.x), turned.x);
+}
+
+// Goes mostly by `along`, which lets rays follow long ridges quickly. Going only by that would miss
+// folds that a ray just gets close to, and rays for many pixels have to be sure.
+fn reach(stretch: f32, along: vec3<f32>) -> f32 {
+    let all = clamp(stretch, 1.0, 1e30);
+    let squared = select(clamp(dot(along, along), 1.0, all), all, ray_width > 1.0);
+    return REACH * max(exp2(-0.4 * log2(squared) - 0.1 * log2(all)), 1e-4);
+}
+
+// The part of `along` that adding the point itself brings in
+fn added_direction() -> vec3<f32> {
+    return select(ray_direction, vec3<f32>(0.0), material.julia.w > 0.5);
 }
 
 fn complex_square(a: vec2<f32>) -> vec2<f32> {
@@ -40,13 +61,13 @@ fn complex_power(a: vec2<f32>, n: u32) -> vec2<f32> {
 }
 
 // Where the iterations of a point are
-struct Orbit { z: vec3<f32>, dr: f32, stretch: f32, traps: Traps };
+struct Orbit { z: vec3<f32>, dr: f32, stretch: f32, along: vec3<f32>, traps: Traps };
 
 // Very close to the surface, the web version starts from web/close-ups/mandelbulb.wgsl instead
 #ifndef CLOSE_UP
 // Where the iterations start for p, which is relative to the eye
 fn start_orbit(p: vec3<f32>, max_dr: f32) -> Orbit {
-    return Orbit(material.eye + p, 1.0, 1.0, Traps(1e20, 1e20));
+    return Orbit(material.eye + p, 1.0, 1.0, ray_direction, Traps(1e20, 1e20));
 }
 #endif
 
@@ -57,6 +78,7 @@ fn sd_mandelbulb_8(start: Orbit, c: vec3<f32>, max_dr: f32) -> Sample {
     var dr = start.dr;
     var r = 0.0;
     var stretch = start.stretch;
+    var along = start.along;
     var traps = start.traps;
 
     for (var i = 0u; i < material.iterations; i++) {
@@ -66,18 +88,21 @@ fn sd_mandelbulb_8(start: Orbit, c: vec3<f32>, max_dr: f32) -> Sample {
 
         let r2 = r * r;
         let r7 = r2 * r2 * r2 * r;
-        dr = 8.0 * r7 * dr + 1.0;
+        let grown = 8.0 * r7 * dr;
+        dr = grown + 1.0;
 
         let rho = length(z.xy);
         // on the axis phi is undefined, use 0 like atan2 does
         let xy = select(vec2<f32>(1.0, 0.0), z.xy / rho, rho > 0.0);
         let theta = complex_square(complex_square(complex_square(vec2<f32>(z.z, rho)))); // r^8 * (cos, sin)
         let phi = complex_square(complex_square(complex_square(xy)));                    // (cos, sin)
-        stretch *= mean_stretch(theta.y / max(r7 * rho, 1e-30));
+        let around = theta.y / max(r7 * rho, 1e-30);
+        stretch *= mean_stretch(around);
+        along = (grown * turn(along, z, r, rho, xy, theta / max(r7 * r, 1e-30), phi, around) + added_direction()) / dr;
         z = vec3<f32>(theta.y * phi, theta.x) + c;
     }
 
-    return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
+    return Sample(0.5 * log(r) * r / dr, reach(stretch, along), traps.trap, traps.fine);
 }
 
 // `map_full` for the other whole powers up to 16, also without trigonometry
@@ -88,6 +113,7 @@ fn sd_mandelbulb_whole(start: Orbit, c: vec3<f32>, max_dr: f32) -> Sample {
     var dr = start.dr;
     var r = 0.0;
     var stretch = start.stretch;
+    var along = start.along;
     var traps = start.traps;
 
     for (var i = 0u; i < material.iterations; i++) {
@@ -96,17 +122,20 @@ fn sd_mandelbulb_whole(start: Orbit, c: vec3<f32>, max_dr: f32) -> Sample {
         if (r > BAILOUT || dr > max_dr) { break; }
 
         let r_pow = pow(r, power - 1.0);
-        dr = r_pow * power * dr + 1.0;
+        let grown = r_pow * power * dr;
+        dr = grown + 1.0;
 
         let rho = length(z.xy);
         let xy = select(vec2<f32>(1.0, 0.0), z.xy / rho, rho > 0.0);
         let theta = complex_power(vec2<f32>(z.z, rho) / max(r, 1e-30), n); // (cos, sin)
         let phi = complex_power(xy, n);                                    // (cos, sin)
-        stretch *= mean_stretch(theta.y * r / max(rho, 1e-30));
+        let around = theta.y * r / max(rho, 1e-30);
+        stretch *= mean_stretch(around);
+        along = (grown * turn(along, z, r, rho, xy, theta, phi, around) + added_direction()) / dr;
         z = r_pow * r * vec3<f32>(theta.y * phi, theta.x) + c;
     }
 
-    return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
+    return Sample(0.5 * log(r) * r / dr, reach(stretch, along), traps.trap, traps.fine);
 }
 
 // The Mandelbulb at p, which is relative to the eye
@@ -123,6 +152,7 @@ fn map_full(p: vec3<f32>, max_dr: f32) -> Sample {
     var dr = start.dr;
     var r = 0.0;
     var stretch = start.stretch;
+    var along = start.along;
     var traps = start.traps;
 
     for (var i = 0u; i < material.iterations; i++) {
@@ -133,22 +163,27 @@ fn map_full(p: vec3<f32>, max_dr: f32) -> Sample {
         // convert to polar, then scale and rotate the angles. atan2 rather than acos(z / r),
         // which loses all precision near the poles where z / r rounds to 1
         let rho = length(z.xy);
-        let theta = atan2(rho, z.z) * power;
-        let phi = atan2(z.y, z.x) * power;
+        let xy = select(vec2<f32>(1.0, 0.0), z.xy / rho, rho > 0.0);
+        let theta_angle = atan2(rho, z.z) * power;
+        let phi_angle = atan2(z.y, z.x) * power;
+        let theta = vec2<f32>(cos(theta_angle), sin(theta_angle));
+        let phi = vec2<f32>(cos(phi_angle), sin(phi_angle));
 
         // r^(power-1) is shared by the derivative and the new radius, saving a pow per iteration
         let r_pow = pow(r, power - 1.0);
-        dr = r_pow * power * dr + 1.0;
+        let grown = r_pow * power * dr;
+        dr = grown + 1.0;
         let zr = r_pow * r;
 
         // convert back to cartesian and add the constant
-        let sin_theta = sin(theta);
-        stretch *= mean_stretch(sin_theta * r / max(rho, 1e-30));
-        z = zr * vec3<f32>(sin_theta * cos(phi), sin_theta * sin(phi), cos(theta)) + c;
+        let around = theta.y * r / max(rho, 1e-30);
+        stretch *= mean_stretch(around);
+        along = (grown * turn(along, z, r, rho, xy, theta, phi, around) + added_direction()) / dr;
+        z = zr * vec3<f32>(theta.y * phi, theta.x) + c;
     }
 
     // formula for distance estimation
-    return Sample(0.5 * log(r) * r / dr, reach(stretch), traps.trap, traps.fine);
+    return Sample(0.5 * log(r) * r / dr, reach(stretch, along), traps.trap, traps.fine);
 }
 
 // Radius around the origin that contains the whole surface, everything further out escapes. For

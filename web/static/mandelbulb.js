@@ -111,7 +111,7 @@ export function createMandelbulb() {
                 const r = length(z);
                 if (r > BAILOUT) {
                     const distance = (0.5 * Math.log(r) * r) / growth;
-                    return { distance, room: distance * Math.min(1, REACH * stretch ** -0.35) };
+                    return { distance, room: distance * Math.min(1, REACH / Math.sqrt(stretch)) };
                 }
                 const rise = r ** (power - 1);
                 growth = power * rise * growth + 1;

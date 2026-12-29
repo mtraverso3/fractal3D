@@ -4,16 +4,17 @@
 // uniforms, worked out in 64 bits by eye-orbit.js, and only the small offset of a point from it is
 // followed here until it has grown large enough.
 //
-// For as long as that offset is tiny, it is also linear: a matrix takes a point through all of
-// those iterations at once, so that views don't take longer the deeper they are.
+// For as long as that offset is tiny, one quadratic formula takes a point through all of those
+// iterations at once, so that views don't take longer the deeper they are.
 
 // An iteration of the eye's orbit takes this many vectors:
 // 0: position, distance from the z axis
-// 1, 2, 3: columns of the matrix, and `dr`, `stretch`, `trap` of `Orbit`
-// 4: `fine` of `Orbit`, how far from the eye the matrix is good enough
-const EYE_STEP: u32 = 5u;
+// 1, 2, 3: where the offsets in x, y and z take it, and `dr`, `stretch`, `trap` of `Orbit`
+// 4: `fine` of `Orbit`, how far from the eye the formula is good enough
+// 5 to 10: the same as 1, 2, 3 for the products xx, yy, zz, xy, xz and yz
+const EYE_STEP: u32 = 11u;
 struct EyeOrbit {
-    eye_steps: array<vec4<f32>, 320>,
+    eye_steps: array<vec4<f32>, 704>,
     eye_step_count: u32,
 };
 
@@ -97,9 +98,22 @@ fn start_orbit(p: vec3<f32>, max_dr: f32) -> Orbit {
     let x = eye_orbit.eye_steps[at + 1u];
     let y = eye_orbit.eye_steps[at + 2u];
     let z = eye_orbit.eye_steps[at + 3u];
-    var offset = x.xyz * p.x + y.xyz * p.y + z.xyz * p.z;
+    let xx = eye_orbit.eye_steps[at + 5u].xyz;
+    let yy = eye_orbit.eye_steps[at + 6u].xyz;
+    let zz = eye_orbit.eye_steps[at + 7u].xyz;
+    let xy = eye_orbit.eye_steps[at + 8u].xyz;
+    let xz = eye_orbit.eye_steps[at + 9u].xyz;
+    let yz = eye_orbit.eye_steps[at + 10u].xyz;
+    // In this order the products of tiny offsets stay above the smallest 32 bit numbers
+    var offset = (x.xyz + xx * p.x + xy * p.y + xz * p.z) * p.x
+        + (y.xyz + yy * p.y + yz * p.z) * p.y
+        + (z.xyz + zz * p.z) * p.z;
+    // The derivative of that formula in the direction of the ray
+    let along = (x.xyz + 2.0 * xx * p.x + xy * p.y + xz * p.z) * ray_direction.x
+        + (y.xyz + xy * p.x + 2.0 * yy * p.y + yz * p.z) * ray_direction.y
+        + (z.xyz + xz * p.x + yz * p.y + 2.0 * zz * p.z) * ray_direction.z;
     let traps = Traps(z.w, eye_orbit.eye_steps[at + 4u].x);
-    var orbit = Orbit(eye_orbit.eye_steps[at].xyz + offset, x.w, y.w, traps);
+    var orbit = Orbit(eye_orbit.eye_steps[at].xyz + offset, x.w, y.w, along / x.w, traps);
     let added = select(p, vec3<f32>(0.0), material.julia.w > 0.5);
 
     let large = select(LARGE_OFFSET_ANGLES, LARGE_OFFSET, material.parameter == floor(material.parameter));
@@ -117,8 +131,13 @@ fn start_orbit(p: vec3<f32>, max_dr: f32) -> Orbit {
         let phi = near_raised(Near(known.xy / known.w, (offset.xy * known.w - known.xy * away) / (rho * known.w)));
 
         let r_pow = pow(r, material.parameter - 1.0);
-        orbit.dr = r_pow * material.parameter * orbit.dr + 1.0;
-        orbit.stretch *= mean_stretch((theta.value.y + theta.offset.y) / max(r_pow * rho, 1e-30));
+        let grown = r_pow * material.parameter * orbit.dr;
+        orbit.dr = grown + 1.0;
+        let theta_end = (theta.value + theta.offset) / max(r_pow * r, 1e-30);
+        let around = theta_end.y * r / rho;
+        orbit.stretch *= mean_stretch(around);
+        let turned = turn(orbit.along, orbit.z, r, rho, orbit.z.xy / rho, theta_end, phi.value + phi.offset, around);
+        orbit.along = (grown * turned + added_direction()) / orbit.dr;
         offset = vec3<f32>(
             theta.offset.y * (phi.value + phi.offset) + theta.value.y * phi.offset,
             theta.offset.x,

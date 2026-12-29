@@ -33,7 +33,7 @@ fn settings_panel(ui: &mut egui::Ui, mat: &mut MandelbulbMaterial, settings: &mu
 
     ui.separator();
     ui.label("Rendering Quality");
-    ui.add(egui::Slider::new(&mut mat.ray_steps, 10..=300).text("Ray Steps"));
+    ui.add(egui::Slider::new(&mut mat.ray_steps, 10..=600).text("Ray Steps"));
     ui.add(
         egui::Slider::new(&mut mat.detail, 0.1..=4.0)
             .text("Detail")

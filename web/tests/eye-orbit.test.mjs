@@ -4,7 +4,7 @@ import { OBJECTS } from '../static/objects.js';
 import { hit } from '../static/surface.js';
 import { DIRECTIONS, add, length, scaled, subtract } from '../static/vector.js';
 
-const STEP_SIZE = 20;
+const STEP_SIZE = 44;
 
 // An iteration as the formula is usually written
 function iterate([x, y, z], power, constant) {
@@ -36,9 +36,12 @@ for (const [power, julia] of [[8, null], [3, null], [7.35, null], [8, [0, 0.55, 
                 if (length(offset) > step[17]) break;
                 const [x, y, z] = [4, 8, 12].map((at) => step.subarray(at, at + 3));
                 const expected = subtract(point, ofEye);
-                const got = add(add(scaled(x, offset[0]), y, offset[1]), z, offset[2]);
-                // Off by less than a thousandth of the distance from the eye
-                assert.ok(length(subtract(got, expected)) < 2e-3 * length(offset) * step[7]);
+                let got = add(add(scaled(x, offset[0]), y, offset[1]), z, offset[2]);
+                [[0, 0], [1, 1], [2, 2], [0, 1], [0, 2], [1, 2]].forEach(([a, b], k) => {
+                    got = add(got, step.subarray(20 + 4 * k, 23 + 4 * k), offset[a] * offset[b]);
+                });
+                // Off by less than a few ten thousandths of the distance from the eye
+                assert.ok(length(subtract(got, expected)) < 3e-4 * length(offset) * step[7]);
                 checked++;
                 ofEye = iterate(ofEye, power, julia ?? eye);
                 point = iterate(point, power, julia ?? add(eye, offset));

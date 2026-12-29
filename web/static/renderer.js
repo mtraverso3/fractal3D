@@ -3,10 +3,11 @@ import { createBudget, createPace } from './pace.js';
 const SCENE_VERTEX = `#version 300 es
 uniform vec3 center;
 uniform vec2 shift;
+uniform vec2 area;
 smooth out vec2 _vs2fs_location2;
 void main() {
     vec2 position = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0;
-    vec2 uv = (position + shift - center.xy) / center.z + 0.5;
+    vec2 uv = (position * area + shift - center.xy) / center.z + 0.5;
     _vs2fs_location2 = vec2(uv.x, 1.0 - uv.y);
     gl_Position = vec4(position * 2.0 - 1.0, 0.0, 1.0);
 }`;
@@ -40,6 +41,8 @@ void main() {
     result = vec4(mix(curved, 12.92 * color, lessThan(color, vec3(0.0031308))), 1.0);
 }`;
 
+// One ray for each block of this many pixels, across, goes ahead of the others
+const BLOCK = 8;
 const TILE = 128;
 const SAMPLES = 16;
 
@@ -63,7 +66,9 @@ export class Renderer {
     // Images of the scene: one for moving views, using only part of it, and one for still ones
     #rough;
     #fine;
-    // The first sample of a still view, where the others look up how far they can skip ahead
+    // Where rays look up how far they can skip ahead: one ray for each block, and the first sample
+    // of a still view for the ones after it
+    #blocks;
     #first;
     #empty;
     #pace = createPace();
@@ -71,6 +76,8 @@ export class Renderer {
     #samples = SAMPLES;
     #sample = 0;
     #tiles = [];
+    // What `#drawScene` needs for the current sample to skip ahead
+    #ahead = {};
     #refinedAt = 0;
     #budget;
     // What the canvas shows, as `#present` was given it
@@ -132,6 +139,7 @@ export class Renderer {
             program,
             center: gl.getUniformLocation(program, 'center'),
             shift: gl.getUniformLocation(program, 'shift'),
+            area: gl.getUniformLocation(program, 'area'),
             ...this.#findFields(program),
         });
         if (show && !this.#show) this.#prepare(show.program);
@@ -143,6 +151,7 @@ export class Renderer {
         this.#show = { program, used: gl.getUniformLocation(program, 'used') };
         this.#rough = this.#createImage();
         this.#fine = this.#createImage();
+        this.#blocks = this.#createImage();
         this.#first = this.#createImage();
         this.#empty = this.#createImage();
         this.#resizeImage(this.#empty, 1, 1);
@@ -163,7 +172,10 @@ export class Renderer {
                 const View = { [gl.UNSIGNED_INT]: Uint32Array, [gl.INT]: Int32Array }[type] ?? Float32Array;
                 const length = { [gl.FLOAT_VEC2]: 2, [gl.FLOAT_VEC3]: 3, [gl.FLOAT_VEC4]: 4 }[type] ?? 1;
                 // Arrays have to be of vectors of 4, others would leave gaps
-                fields.set(name.split('.').at(-1).replace('[0]', ''), new View(data, offsets[i], length * size));
+                fields.set(name.split('.').at(-1).replace('[0]', ''), {
+                    view: new View(data, offsets[i], length * size),
+                    block,
+                });
             });
             gl.uniformBlockBinding(program, block, block);
             return { data, buffer: gl.createBuffer() };
@@ -211,15 +223,16 @@ export class Renderer {
         this.#resizeImage(this.#rough, ...size);
         this.#resizeImage(this.#fine, ...size);
         this.#resizeImage(this.#first, ...size);
+        this.#resizeImage(this.#blocks, ...size.map((length) => Math.ceil(length / BLOCK)));
         return size;
     }
 
     #setUniforms(center, values) {
         const gl = this.#gl;
-        for (const [name, field] of this.#scene.fields) {
+        for (const [name, { view }] of this.#scene.fields) {
             const value = values[name];
             if (value === undefined) throw new Error(`Nothing sets the uniform ${name}`);
-            field.set(typeof value === 'number' ? [value] : value);
+            view.set(typeof value === 'number' ? [value] : value);
         }
         gl.useProgram(this.#scene.program);
         gl.uniform3fv(this.#scene.center, center);
@@ -229,14 +242,34 @@ export class Renderer {
         });
     }
 
-    #drawScene(image, width, height, shift, first = this.#empty) {
+    // Draws the view at `width` by `height` pixels, or one ray for each `block` of them. `ahead` is an
+    // image with one pixel for each `aheadBlock` of these.
+    #drawScene(image, width, height, { shift = [0, 0], block = 1, ahead = this.#empty, aheadBlock = 1 } = {}) {
         const gl = this.#gl;
-        gl.bindTexture(gl.TEXTURE_2D, first.texture);
+        const [columns, rows] = [width, height].map((length) => Math.ceil(length / block));
+        const { program, fields, blocks, ...locations } = this.#scene;
+        // In pixels of the finished picture, which the shader's precision is for
+        fields.get('ray_width').view[0] = block > 1 ? block * Math.max(1, this.#fine.width / width) : 1;
+        const { view, block: index } = fields.get('ahead_share');
+        view[0] = 1 / aheadBlock;
+        gl.bindBuffer(gl.UNIFORM_BUFFER, blocks[index].buffer);
+        gl.bufferData(gl.UNIFORM_BUFFER, blocks[index].data, gl.DYNAMIC_DRAW);
+
+        gl.bindTexture(gl.TEXTURE_2D, ahead.texture);
         gl.bindFramebuffer(gl.FRAMEBUFFER, image.framebuffer);
-        gl.viewport(0, 0, width, height);
-        gl.useProgram(this.#scene.program);
-        gl.uniform2f(this.#scene.shift, shift[0] / width, shift[1] / height);
+        gl.viewport(0, 0, columns, rows);
+        gl.useProgram(program);
+        gl.uniform2f(locations.shift, shift[0] / width, shift[1] / height);
+        gl.uniform2f(locations.area, (columns * block) / width, (rows * block) / height);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    // Sends the rays for blocks of pixels ahead, and returns what makes the others start from there
+    #drawAhead(width, height) {
+        // Without float images, alpha is too coarse
+        if (!this.#hasFloats) return {};
+        this.#drawScene(this.#blocks, width, height, { block: BLOCK });
+        return { ahead: this.#blocks, aheadBlock: BLOCK };
     }
 
     // Puts an image on the canvas, of which the scene covers `width` by `height` pixels
@@ -285,9 +318,12 @@ export class Renderer {
             camera_rotation: rotation,
             surface_distance: distance,
             view_size: viewSize,
+            // `#drawScene` sets these
+            ray_width: 1,
+            ahead_share: 1,
         });
         const [width, height] = size.map((length) => Math.max(1, Math.round(length * this.#pace.share)));
-        this.#drawScene(this.#rough, width, height, [0, 0]);
+        this.#drawScene(this.#rough, width, height, this.#drawAhead(width, height));
         this.#present(this.#rough, width, height);
         this.#tiles = [];
         this.#sample = 0;
@@ -317,6 +353,8 @@ export class Renderer {
     #startSample([x, y] = [0.5, 0.5]) {
         if (this.#sample >= this.#samples) return;
         const { width, height } = this.#fine;
+        if (!this.#sample) this.#ahead = this.#drawAhead(width, height);
+        else this.#ahead = this.#hasFloats ? { ahead: this.#first } : {};
         for (let top = 0; top < height; top += TILE) {
             for (let left = 0; left < width; left += TILE) this.#tiles.push([left, top]);
         }
@@ -350,11 +388,9 @@ export class Renderer {
             gl.blendColor(0, 0, 0, 1 / (this.#sample + 1));
             gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
         }
-        // Without float images, alpha is too coarse
-        const first = this.#sample && this.#hasFloats ? this.#first : this.#empty;
         for (let { pixels } = this.#budget; pixels > 0 && this.#tiles.length; pixels -= TILE ** 2) {
             gl.scissor(...this.#tiles.pop(), TILE, TILE);
-            this.#drawScene(this.#fine, width, height, sampleShift(this.#sample), first);
+            this.#drawScene(this.#fine, width, height, { shift: sampleShift(this.#sample), ...this.#ahead });
         }
         gl.disable(gl.BLEND);
         gl.disable(gl.SCISSOR_TEST);
